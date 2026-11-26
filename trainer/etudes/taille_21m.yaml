@@ -1,0 +1,35 @@
+# Terme tokens : tient-il pour un modèle trois fois plus petit ?
+# La loi ajustée sur nos essais partis de zéro (71M et 150M, même recette, même corpus) s'écrit
+#   loss = socle + terme poids + terme tokens,
+# et son terme tokens ne dépend pas de la taille : de 50M à 200M tokens, −0,342 à 71M et −0,347 à 150M.
+# Un 21M (8 blocs × 384, 4 têtes de 96) aux deux mêmes budgets donne un troisième point de taille :
+#   - s'il perd lui aussi ~0,34 entre 50M et 200M tokens, le terme tokens se paie au même prix en tokens à toute taille,
+#     donc bien moins cher en calcul sur un petit modèle ;
+#   - l'écart avec le 71M mesure l'exposant du terme poids, supposé jusqu'ici entre 0,34 et 0,5.
+# Repères au même budget : 71M = 3,462 (50M tokens) et 3,120 (200M) ; 150M = 3,375 et 3,028. Bruit : 0,012.
+# L'essai à 200M tokens sert ensuite de point de départ à l'étude croissance.yaml.
+name: taille-21m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  hidden_size: 384
+  num_hidden_layers: 8
+  num_attention_heads: 4
+  num_key_value_heads: 2
+space:
+  max_tokens: [200000000, 50000000]
