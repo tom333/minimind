@@ -1,5 +1,6 @@
 """Propriétés du modèle qui doivent rester vraies quand on le modifie."""
 
+import pytest
 import torch
 
 from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
@@ -237,3 +238,26 @@ def test_ternaire_en_entiers_proche_du_ternaire_precis():
         (yq.float() * g).sum().backward()
         assert cos(yq, ref(x)) > min_y, bits
         assert cos(xq.grad, x.grad) > min_grad and cos(q[0].weight.grad, ref[0].weight.grad) > min_grad, bits
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="noyaux Triton : carte graphique nécessaire")
+def test_noyaux_triton_int8_identiques_au_calcul_pytorch():
+    """Arrondis par ligne et par colonne (transposée écrite directement) et produit avec remise à l'échelle intégrée
+    (model/int8_triton.py) : mêmes échelles et même produit que le calcul composé d'opérations PyTorch."""
+    from model.int8 import quantize
+    from model.int8_triton import quant_cols_t, quant_rows, scaled_mm
+
+    torch.manual_seed(0)
+    x = torch.randn(300, 256, device="cuda", dtype=torch.bfloat16) * torch.rand(300, 1, device="cuda", dtype=torch.bfloat16)
+    for qmax in (127, 7):
+        q, s = quant_rows(x, qmax, False)
+        q0, s0 = quantize(x, False, qmax)
+        assert torch.equal(s, s0.view(-1)) and (q.int() - q0.int()).abs().max() <= 1 and (q != q0).float().mean() < 0.01
+        qt, st = quant_cols_t(x, qmax, False)
+        q1, s1 = quantize(x.t(), False, qmax)
+        assert torch.equal(st, s1.view(-1)) and (qt.int() - q1.int()).abs().max() <= 1 and (qt != q1).float().mean() < 0.01
+    a = torch.randint(-127, 128, (300, 256), device="cuda", dtype=torch.int8)
+    b = torch.randint(-127, 128, (200, 256), device="cuda", dtype=torch.int8)
+    sa, sb = torch.rand(300, device="cuda"), torch.rand(200, device="cuda")
+    ref = (a.double() @ b.double().t()) * sa.double()[:, None] * sb.double()[None, :]
+    assert ((scaled_mm(a, b, sa, sb, torch.float32).double() - ref).abs().max() / ref.abs().max()) < 1e-6

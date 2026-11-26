@@ -55,18 +55,29 @@ def hadamard_rows(t):
     return (t.to(torch.bfloat16).reshape(-1, n // b, b) @ h).reshape(t.shape)
 
 
-def mm(a, b, stochastic=False, qmax=127, rotate=False):
-    """a [M, K] @ b [K, N] en entiers : a arrondi par ligne, b par colonne (toutes deux le long de K, la somme)."""
-    bt = b.t()  # [N, K] : une échelle par colonne de b
-    if rotate:
-        a, bt = hadamard_rows(a), hadamard_rows(bt)
-    qa, sa = quantize(a, stochastic, qmax)
-    qb, sb = quantize(bt, False, qmax)
-    if (
-        qa.size(0) <= 16
-    ):  # torch._int_mm demande plus de 16 lignes (génération token par token)
-        return (qa.float() * sa) @ (qb.float() * sb).t()
-    return torch._int_mm(qa, qb.t()).float() * sa * sb.t()
+def _operand(t, along_rows, stochastic, qmax, rotate):
+    """Arrondit t le long de la dimension sommée : ses lignes (along_rows) ou ses colonnes. Rend (q, s) avec q [n, k]
+    int8 rangé par lignes (k = dimension sommée ; transposé si l'arrondi se fait par colonne) et s [n]. Sur la carte,
+    noyaux Triton (model/int8_triton.py) : une passe mémoire, transposée écrite directement."""
+    if rotate:  # rotation de Hadamard le long de la dimension sommée (appliquée aux deux facteurs du produit)
+        t = hadamard_rows(t if along_rows else t.t().contiguous())
+        along_rows = True
+    if t.is_cuda:
+        from .int8_triton import quant_cols_t, quant_rows
+
+        return (quant_rows if along_rows else quant_cols_t)(t.contiguous(), qmax, stochastic)
+    q, s = quantize(t if along_rows else t.t(), stochastic, qmax)
+    return q, s.view(-1)
+
+
+def _qmm(a, b, out_dtype):
+    """(qa · qbᵀ) × sa × sb pour a = (qa [M, K], sa [M]) et b = (qb [N, K], sb [N])."""
+    (qa, sa), (qb, sb) = a, b
+    if qa.is_cuda and qa.size(0) > 16:  # sinon (génération token par token, processeur) : calcul en flottants
+        from .int8_triton import scaled_mm
+
+        return scaled_mm(qa, qb, sa, sb, out_dtype)
+    return ((qa.float() * sa[:, None]) @ (qb.float() * sb[:, None]).t()).to(out_dtype)
 
 
 class _Linear(torch.autograd.Function):
@@ -74,50 +85,27 @@ class _Linear(torch.autograd.Function):
     def forward(ctx, x, weight, mode, qmax, rotate, row_scale):
         x2 = x.reshape(-1, x.size(-1)).to(torch.bfloat16)
         ctx.save_for_backward(x2, weight, row_scale)
-        ctx.mode, ctx.qmax, ctx.rotate, ctx.shape, ctx.dtype = (
-            mode,
-            qmax,
-            rotate,
-            x.shape,
-            x.dtype,
-        )
-        # .to() après .view() : la sortie est un tenseur neuf, pas une vue (le bloc l'additionne ensuite sur place)
-        return (
-            mm(x2, weight.t(), qmax=qmax, rotate=rotate)
-            .view(*x.shape[:-1], -1)
-            .to(torch.bfloat16)
-        )
+        ctx.mode, ctx.qmax, ctx.rotate, ctx.shape, ctx.dtype = mode, qmax, rotate, x.shape, x.dtype
+        y = _qmm(_operand(x2, True, False, qmax, rotate), _operand(weight, True, False, qmax, rotate), torch.bfloat16)
+        # _unsafe_view : même forme qu'une vue, mais tenseur neuf pour l'autograd (le bloc l'additionne sur place)
+        return torch.ops.aten._unsafe_view(y, (*x.shape[:-1], y.size(-1)))
 
     @staticmethod
     def backward(ctx, dy):
         x2, weight, row_scale = ctx.saved_tensors
         dy2 = dy.reshape(-1, dy.size(-1)).to(torch.bfloat16)
+        q, rot = ctx.qmax, ctx.rotate
         if ctx.mode == "fwd":
             dx = dy2 @ weight.to(torch.bfloat16)
-        elif (
-            row_scale is not None
-        ):  # poids ternaires s·T : s passe du côté de dy, T reste exact
-            dx = mm(
-                dy2 * row_scale.t(),
-                weight / row_scale,
-                stochastic=True,
-                qmax=ctx.qmax,
-                rotate=ctx.rotate,
-            )
         else:
-            dx = mm(dy2, weight, stochastic=True, qmax=ctx.qmax, rotate=ctx.rotate)
-        if ctx.mode == "all":
-            dw = mm(dy2.t(), x2, stochastic=True, qmax=ctx.qmax, rotate=ctx.rotate)
+            # poids ternaires s·T : l'échelle s de chaque ligne passe du côté de dy, le facteur T reste exact
+            g, w = (dy2 * row_scale.t(), weight / row_scale) if row_scale is not None else (dy2, weight)
+            dx = _qmm(_operand(g, True, True, q, rot), _operand(w, False, False, q, rot), torch.bfloat16)
+        if ctx.mode == "all":  # somme sur les tokens : les deux facteurs s'arrondissent par colonne
+            dw = _qmm(_operand(dy2, False, True, q, rot), _operand(x2, False, False, q, rot), torch.float32)
         else:
             dw = dy2.t() @ x2
-        return (
-            dx.to(ctx.dtype).view(ctx.shape),
-            dw.to(weight.dtype),
-            None,
-            None,
-            None,
-            None,
-        )
+        return dx.to(ctx.dtype).view(ctx.shape), dw.to(weight.dtype), None, None, None, None
 
 
 class Int8Linear(nn.Linear):
