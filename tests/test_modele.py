@@ -184,11 +184,13 @@ def test_int8_proche_du_calcul_precis_et_meme_gradient_en_moyenne():
     from model.int8 import Int8Linear
 
     torch.manual_seed(0)
-    for mode in ("fwd", "fwd_dx", "all"):
+    cases = [(mode, 127, False, 0.999, 0.99) for mode in ("fwd", "fwd_dx", "all")]
+    cases += [("all", 7, False, 0.98, 0.95), ("all", 7, True, 0.98, 0.95)]  # 4 bits, sans et avec rotation
+    for mode, qmax, rotate, min_y, min_grad in cases:
         ref = torch.nn.Linear(64, 48, bias=False)
         q = torch.nn.Linear(64, 48, bias=False)
         q.load_state_dict(ref.state_dict())
-        q.__class__, q.mode = Int8Linear, mode
+        q.__class__, q.mode, q.qmax, q.rotate = Int8Linear, mode, qmax, rotate
         for rows in (40, 3):
             x = torch.randn(2, rows, 64, requires_grad=True)
             xq = x.detach().clone().requires_grad_()
@@ -198,6 +200,16 @@ def test_int8_proche_du_calcul_precis_et_meme_gradient_en_moyenne():
             yq += 0  # le bloc d'attention ajoute le résiduel sur place : la sortie ne doit pas être une vue
             (yq.float() * g).sum().backward()
             cos = lambda a, b: torch.nn.functional.cosine_similarity(a.flatten(), b.flatten(), dim=0)
-            assert cos(yq.float(), ref(x)) > 0.999, mode
-            assert cos(xq.grad, x.grad) > 0.99 and cos(q.weight.grad, ref.weight.grad) > 0.99, mode
+            assert cos(yq.float(), ref(x)) > min_y, (mode, qmax, rotate)
+            assert cos(xq.grad, x.grad) > min_grad and cos(q.weight.grad, ref.weight.grad) > min_grad, (mode, qmax, rotate)
             ref.weight.grad = q.weight.grad = None
+
+
+def test_rotation_de_hadamard_ne_change_pas_les_produits():
+    """(a·H)(b·H)ᵀ = a·bᵀ : la rotation appliquée avant l'arrondi en 4 bits est orthogonale."""
+    from model.int8 import hadamard_rows
+
+    torch.manual_seed(0)
+    a, b = torch.randn(40, 384), torch.randn(24, 384)
+    rotated = hadamard_rows(a).float() @ hadamard_rows(b).float().t()
+    assert (rotated - a @ b.t()).abs().max() < 0.05 * (a @ b.t()).abs().max()  # bf16 : ~3 chiffres

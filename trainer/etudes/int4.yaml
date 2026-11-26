@@ -1,0 +1,35 @@
+# Entraîner en entiers 4 bits : la qualité. Même exercice que int8.yaml (71M, même recette, mêmes 50M tokens), avec des
+# valeurs de −7 à 7 au lieu de −127 à 127 pour les trois produits de matrices de chaque couche des blocs. Le produit
+# int8 de valeurs 4 bits donne exactement le résultat d'un produit 4 bits : on mesure ici la QUALITÉ ; la vitesse des
+# cœurs tensoriels 4 bits se mesure à part (PyTorch ne les expose pas).
+#   - int4          : arrondi par ligne, comme en 8 bits ;
+#   - int4-hadamard : rotation de Walsh-Hadamard le long de la dimension sommée avant l'arrondi (étale les valeurs
+#                     extrêmes ; Quartet 2025 et NVFP4 2025 l'emploient pour entraîner en 4 bits flottants).
+# Repères (50M tokens, même graine) : bf16 3,462 ; int8 3,464 ; deux autres graines bf16 3,448 et 3,456.
+# Bruit : 0,012. Plus bas = mieux.
+name: int4
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  int8: all
+  int_bits: 4
+space:
+  variante:
+    int4: {}
+    int4-hadamard: {int_hadamard: 1}
