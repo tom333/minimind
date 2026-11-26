@@ -182,7 +182,7 @@ def save_child(model, layers, shape, sortie, nom, fiche):
 def cmd_tailler(args):
     from transformers import AutoTokenizer
 
-    model, tok, shape, ids = load_parent(args.parent, args.tokenizer, args.device)
+    model, tok, shape, ids = load_parent(args.parent, args.tokenizer, args.device, check_parent=not args.meme_famille)
     meta = {"ids": ids.tolist()}
 
     if args.verifier:  # notre code calcule-t-il la même chose que le code d'origine du parent ?
@@ -245,6 +245,7 @@ if __name__ == "__main__":
     p.add_argument("--sortie", default="../out/heritage")
     p.add_argument("--nom", required=True)
     p.add_argument("--verifier", action="store_true", help="compare nos logits à ceux du code d'origine du parent")
+    p.add_argument("--meme_famille", action="store_true", help="parent d'une même famille que celui du vocabulaire réduit (même tokenizer)")
     p.add_argument("--device", default="cuda")
     p.set_defaults(run=cmd_tailler)
     args = parser.parse_args()
