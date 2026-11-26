@@ -190,7 +190,7 @@ def test_int8_proche_du_calcul_precis_et_meme_gradient_en_moyenne():
         ref = torch.nn.Linear(64, 48, bias=False)
         q = torch.nn.Linear(64, 48, bias=False)
         q.load_state_dict(ref.state_dict())
-        q.__class__, q.mode, q.qmax, q.rotate = Int8Linear, mode, qmax, rotate
+        q.__class__, q.int_mode, q.int_qmax, q.int_rotate = Int8Linear, mode, qmax, rotate
         for rows in (40, 3):
             x = torch.randn(2, rows, 64, requires_grad=True)
             xq = x.detach().clone().requires_grad_()
@@ -213,3 +213,27 @@ def test_rotation_de_hadamard_ne_change_pas_les_produits():
     a, b = torch.randn(40, 384), torch.randn(24, 384)
     rotated = hadamard_rows(a).float() @ hadamard_rows(b).float().t()
     assert (rotated - a @ b.t()).abs().max() < 0.05 * (a @ b.t()).abs().max()  # bf16 : ~3 chiffres
+
+
+def test_ternaire_en_entiers_proche_du_ternaire_precis():
+    """Poids ternaires dont les produits passent par les entiers (model/int8.py, TernaryIntLinear) : sortie et gradients
+    proches du ternaire calculé en fp32, sur 8 et sur 4 bits (le facteur ternaire reste exact, les activations non)."""
+    from model.int8 import TernaryIntLinear, convert_to_int8
+    from model.ternary import convert_to_ternary
+
+    torch.manual_seed(0)
+    cos = lambda a, b: torch.nn.functional.cosine_similarity(a.flatten().float(), b.flatten().float(), dim=0)
+    for bits, min_y, min_grad in ((8, 0.999, 0.99), (4, 0.98, 0.95)):
+        ref = convert_to_ternary(torch.nn.Sequential(torch.nn.Linear(64, 48, bias=False)), scale_mode="row")
+        q = convert_to_ternary(torch.nn.Sequential(torch.nn.Linear(64, 48, bias=False)), scale_mode="row")
+        q.load_state_dict(ref.state_dict())
+        convert_to_int8(q, "all", bits=bits)
+        assert type(q[0]) is TernaryIntLinear
+        x = torch.randn(2, 40, 64, requires_grad=True)
+        xq = x.detach().clone().requires_grad_()
+        g = torch.randn(2, 40, 48)
+        (ref(x) * g).sum().backward()
+        yq = q(xq)
+        (yq.float() * g).sum().backward()
+        assert cos(yq, ref(x)) > min_y, bits
+        assert cos(xq.grad, x.grad) > min_grad and cos(q[0].weight.grad, ref[0].weight.grad) > min_grad, bits

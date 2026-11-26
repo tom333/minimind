@@ -1,0 +1,37 @@
+# Ternaire 4 bits : poids −1/0/+1 (exacts sur 4 bits), activations et gradients arrondis sur 4 bits ; les trois produits
+# de chaque couche des blocs sont calculés en entiers (valeurs 4 bits dans le produit int8 : résultat exact d'un produit
+# 4 bits ; on mesure la qualité, pas la vitesse). Dans le gradient d'entrée, l'échelle de chaque ligne de poids passe du
+# côté du gradient : le facteur ternaire reste exact (model/int8.py, TernaryIntLinear).
+# Recette ternaire de la fiche 16 : échelle par ligne, taux ×2 (Muon 0,02, AdamW 1,5e-3) ; 71M, 50M tokens.
+#   - tern4     : sans rotation ;
+#   - tern4-rot : rotation de Walsh-Hadamard de l'entrée des couches (les poids ternaires s'apprennent dans la base
+#                 tournée ; l'arrondi des activations sur 4 bits en profite).
+# Repères (50M tokens, même graine) : ternaire 16 bits 3,562 ; bf16 3,462 ; int8 3,464 ; int4 : étude int4.yaml.
+# Bruit : 0,012. Plus bas = mieux.
+name: ternaire-4bits
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.02
+  learning_rate: 1.5e-3
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  ternary: row
+  int8: all
+  int_bits: 4
+space:
+  variante:
+    tern4: {}
+    tern4-rot: {ternary_hadamard: 1}
