@@ -1,0 +1,41 @@
+# Assistant tiré du 300M profond : ajustement en conversation (même recette que l'étude sft-fr-en-full du 71M,
+# taux d'apprentissage compris), sur nos 775 000 conversations françaises et anglaises plus 60 000 problèmes résolus
+# mis en conversation (MetaMathQA), pour que l'assistant garde le calcul. Vocabulaire hérité, version conversation
+# (<|im_start|> / <|im_end|>). Budget limité à 50M tokens (~2 h) : ~6 % des conversations, de quoi apprendre le format.
+# Repères : assistant 71M (étude 12) ; le 300M de départ résout 24,8 % du calcul d'école.
+name: sft-300m
+sampler: grid
+data_file: fr_en/sft_raisonnement.jsonl
+tokenizer_subdir: fr_en/tokenizer_q3_24k_chat
+from_subdir: etude_raisonnement-300m
+base:
+  task: sft
+  from_weight: raisonnement-300m-t0
+  system_prompts: fr_en
+  optimizer: muon
+  learning_rate: 1e-4
+  muon_lr: 0.002
+  epochs: 1
+  max_seq_len: 1024
+  max_tokens: 50000000
+  batch_size: 4
+  accumulation_steps: 8
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  packing: 0
+  use_compile: 1
+  save_resume: 0
+  save_best: 1
+  save_interval: 5000
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 16
+  num_attention_heads: 16
+  num_key_value_heads: 8
+  head_dim: 128
+  intermediate_size: 3072
+space:
+  variante:
+    assistant: {}

@@ -95,6 +95,8 @@ def evaluate(val_loader):
     losses, bounds = [], []
     gen = torch.Generator(device=args.device).manual_seed(0)  # mêmes masques à chaque évaluation
     for input_ids, labels in val_loader:
+        if not (labels[:, 1:] != -100).any():  # conversations tronquées avant toute réponse : rien à mesurer (loss indéfinie)
+            continue
         input_ids = input_ids.to(args.device)
         with autocast_ctx:
             if args.objective != 'mdm':
