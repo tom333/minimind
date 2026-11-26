@@ -195,6 +195,7 @@ def test_int8_proche_du_calcul_precis_et_meme_gradient_en_moyenne():
             g = torch.randn(2, rows, 48)
             (ref(x) * g).sum().backward()
             yq = q(xq)
+            yq += 0  # le bloc d'attention ajoute le résiduel sur place : la sortie ne doit pas être une vue
             (yq.float() * g).sum().backward()
             cos = lambda a, b: torch.nn.functional.cosine_similarity(a.flatten(), b.flatten(), dim=0)
             assert cos(yq.float(), ref(x)) > 0.999, mode

@@ -47,7 +47,8 @@ class _Linear(torch.autograd.Function):
         x2 = x.reshape(-1, x.size(-1)).to(torch.bfloat16)
         ctx.save_for_backward(x2, weight)
         ctx.mode, ctx.shape, ctx.dtype = mode, x.shape, x.dtype
-        return mm(x2, weight.t()).to(torch.bfloat16).view(*x.shape[:-1], -1)
+        # .to() après .view() : la sortie est un tenseur neuf, pas une vue (le bloc l'additionne ensuite sur place)
+        return mm(x2, weight.t()).view(*x.shape[:-1], -1).to(torch.bfloat16)
 
     @staticmethod
     def backward(ctx, dy):
