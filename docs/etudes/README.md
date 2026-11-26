@@ -1,6 +1,6 @@
 # Études
 
-Journal des expériences menées sur ce dépôt, du 16 au 26 novembre 2026. Chaque fiche répond à une
+Journal des expériences menées sur ce dépôt, du 16 au 27 novembre 2026. Chaque fiche répond à une
 question, avec son protocole, ses mesures, sa conclusion et ses limites. Les résultats négatifs y figurent
 au même titre que les autres.
 
@@ -46,6 +46,7 @@ au même titre que les autres.
 | [27](27-negatifs-revisites.md) | Résultats négatifs, testés autrement | distillation hors ligne et réduction de largeur se rachètent ; embedding par comptage −0,033 à 200M tokens ; boucle, hybride, comptage pendant l'entraînement : négatifs | gain partiel |
 | [28](28-ce-que-l-heritage-transmet.md) | Ce que l'héritage transmet | la langue oui, le raisonnement non : la coupe, les données et le contexte l'ont jeté ; le parent résout 53 % du calcul d'école | constat |
 | [29](29-300m-profond-raisonnement.md) | Un 300M profond qui calcule | 24,8 % au calcul d'école (SmolLM2-360M : 4,8 %), mais 2 % en français et compréhension au hasard | gain partiel |
+| [30](30-terme-tokens-et-croissance.md) | Payer le terme tokens sur un petit modèle, puis l'agrandir ? | le terme tokens est le même de 21M à 150M ; agrandir n'en transmet que 25 % (tôt) et 10 % (tard) | négatif |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
