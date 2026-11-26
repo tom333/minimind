@@ -1,0 +1,32 @@
+# Croissance, tard dans l'apprentissage : notre 71M de 8 h (1 Md de tokens, loss 2,967), agrandi en 152M (10 blocs ×
+# 1 024, 12 têtes de 96 ; out/croissance/g71-150_1024.pth, même fonction au départ), puis entraîné 50M tokens (1 h).
+# Témoin : le même 71M, non agrandi, entraîné 50M tokens de plus avec le même calendrier (ce que rapporte une relance
+# seule). Le taux d'apprentissage est celui qui a gagné dans croissance.yaml (surcharge au lancement).
+# Repères (loi ajustée sur nos essais de zéro, même corpus) :
+#   - transmission nulle : le 71M reste vers 2,97 ;
+#   - transmission totale (un 150M qui aurait vu 1,07 Md de tokens) : ~2,88 ;
+#   - 150M parti de zéro : 3,375 à 50M tokens, 3,028 à 200M.
+# Bruit : 0,012. Plus bas = mieux.
+name: croissance-150m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: croissance
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+space:
+  variante:
+    agrandi-150m: {from_weight: g71-150, hidden_size: 1024, num_hidden_layers: 10, num_attention_heads: 12, num_key_value_heads: 6, head_dim: 96, batch_size: 32, accumulation_steps: 2}
+    temoin-71m: {from_weight: s71, hidden_size: 768, num_hidden_layers: 8, batch_size: 64, accumulation_steps: 1}

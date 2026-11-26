@@ -1,0 +1,38 @@
+# Croissance, tôt dans l'apprentissage : ce qu'un petit modèle a appris sert-il au modèle agrandi ?
+# Le terme tokens de la loss ne dépend pas de la taille (taille_21m.yaml) : ses mises à jour coûtent moins cher sur un
+# petit modèle. On agrandit donc le 21M entraîné sur 200M tokens en un 71M qui calcule exactement la même fonction
+# (trainer/croissance.py → out/croissance/g21-71_768.pth), puis on l'entraîne 50M tokens (27 min).
+# Deux taux d'apprentissage : celui d'un départ de zéro, et le taux réduit qui convenait aux modèles hérités.
+# Repères (loi ajustée sur nos essais de zéro, même corpus) :
+#   - 71M parti de zéro avec les mêmes 50M tokens : 3,462 ;
+#   - 71M parti de zéro pendant le même temps total (petit modèle compris) : ~3,17 ;
+#   - transmission totale (le 71M agrandi vaut un 71M qui aurait vu 250M tokens) : ~3,09.
+# Bruit : 0,012. Plus bas = mieux.
+name: croissance
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: croissance
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  hidden_size: 768
+  num_hidden_layers: 8
+  from_weight: g21-71
+space:
+  variante:
+    taux-plein: {}
+    taux-reduit: {muon_lr: 0.003, learning_rate: 2e-4}

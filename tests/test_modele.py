@@ -151,3 +151,28 @@ def test_boucle_portes_fermees_egale_au_modele_sans_boucle():
     looped.train()
     looped(x, labels=x).loss.backward()
     assert looped.model.loop_gates[1].bias.grad.abs().sum() > 0
+
+
+def test_croissance_meme_fonction_et_gradient_dans_les_parties_ajoutees():
+    """Agrandir un modèle en largeur et en profondeur (trainer/croissance.py) ne change pas ses scores, et le
+    gradient atteint ce qui a été ajouté (sinon le modèle agrandi resterait le petit modèle)."""
+    from trainer.croissance import grow
+
+    torch.manual_seed(0)
+    src = MiniMindConfig(vocab_size=500, hidden_size=64, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2)
+    dst = MiniMindConfig(vocab_size=500, hidden_size=96, num_hidden_layers=3, num_attention_heads=6, num_key_value_heads=3)
+    small, big = MiniMindForCausalLM(src).float().eval(), MiniMindForCausalLM(dst).float().eval()
+    small.model.embed_tokens.weight.data.mul_(50)  # échelle d'un modèle entraîné : l'epsilon des normes ne pèse plus
+    for layer in small.model.layers:  # des gains de norme non triviaux
+        layer.input_layernorm.weight.data.uniform_(0.5, 1.5)
+    big.load_state_dict(grow(small.state_dict(), src, dst))
+    x = torch.randint(0, 500, (2, 24))
+    with torch.no_grad():
+        ref = small(x).logits
+    out = big(x, labels=x)
+    assert (out.logits - ref).abs().max() < 1e-4 * ref.abs().max()
+    out.loss.backward()
+    first = big.model.layers[0]
+    assert first.self_attn.o_proj.weight.grad[:64, 64:].abs().sum() > 0  # têtes ajoutées → anciennes dimensions
+    assert first.mlp.down_proj.weight.grad[64:].abs().sum() > 0  # anciens neurones → dimensions ajoutées
+    assert big.model.layers[2].mlp.down_proj.weight.grad.abs().sum() > 0  # bloc ajouté
