@@ -1,0 +1,39 @@
+# Raisonnement SANS parent, essai 2 : le contrôle exact du « 300M profond » de la fiche 29. Même forme (16 blocs ×
+# 1 024, 276M), même corpus, même contexte, même lot et même budget (150M tokens, ~5 h 20) ; seule différence : poids
+# de départ aléatoires au lieu des poids hérités de Qwen3-0.6B, donc recette « de zéro » (Muon 0,01 au lieu de 0,003).
+# Question : quelle part des 24,8 % au calcul d'école (GSM8K) revient au parent ?
+# Repères : hérité 24,8 % au calcul d'école et 1,964 de loss de validation ; SmolLM2-360M 4,8 %.
+# Arrêt de sécurité à 5 h 36 (veille de 6 h 40 sur la carte), avec point de reprise.
+name: sans-parent-276m
+sampler: grid
+data_file: fr_en/pretrain_raisonnement_q3.jsonl
+tokenizer_subdir: fr_en/tokenizer_q3_24k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 4
+  accumulation_steps: 5
+  max_seq_len: 1024
+  max_tokens: 150000000
+  max_hours: 5.6
+  resume_dir: /data/out/reprises/sans-parent-276m
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 1000
+  detailed_eval: 1
+  eval_interval: 1500
+  log_interval: 100
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 16
+  num_attention_heads: 16
+  num_key_value_heads: 8
+  head_dim: 128
+  intermediate_size: 3072
+space:
+  variante:
+    zero-16x1024: {}

@@ -1,0 +1,33 @@
+# Raisonnement SANS parent, essai 1 : un modèle à la taille naturelle de la carte, parti de poids aléatoires, sur le
+# corpus de raisonnement de la fiche 29 (corpus sélectionné + ~25 % de problèmes résolus pas à pas, MetaMathQA).
+# Question : les 24,8 % au calcul d'école (GSM8K) du 276M hérité viennent-ils du parent ou de ce que le modèle lit ?
+# 12 blocs × 768 (107M), contexte de 1 024 tokens, recette « de zéro » (Muon 0,01). Lot de 10 séquences cumulé 2 fois
+# (~20 500 tokens par pas). 200M tokens, ~3 h, soit 57 % d'une lecture du corpus (348M tokens).
+# Repères au calcul d'école : hérité 24,8 % ; SmolLM2-360M 4,8 % ; SmolLM2-135M 1,2 %. Loss de validation de l'hérité
+# sur ce corpus : 1,964 (150M tokens).
+name: sans-parent-107m
+sampler: grid
+data_file: fr_en/pretrain_raisonnement_q3.jsonl
+tokenizer_subdir: fr_en/tokenizer_q3_24k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 10
+  accumulation_steps: 2
+  max_seq_len: 1024
+  max_tokens: 200000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 1500
+  log_interval: 100
+  seed: 42
+  hidden_size: 768
+  num_hidden_layers: 12
+space:
+  variante:
+    zero-12x768: {}
