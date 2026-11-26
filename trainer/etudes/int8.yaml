@@ -1,0 +1,31 @@
+# Entraîner en entiers 8 bits : le levier physique de la carte. Sur la RTX 3060, un produit de matrices int8
+# (accumulation int32) peut aller jusqu'à 4 fois plus vite qu'en bf16 avec accumulation fp32, notre chemin actuel
+# (model/int8.py ; débits mesurés par /tmp/bench_int8.py et trainer/bench_speed.py).
+# Même modèle (71M), même recette, mêmes 50M tokens que la référence bf16 ; seuls les produits de matrices des
+# blocs changent (embedding et sortie restent en bf16) :
+#   - all    : les trois produits d'une couche linéaire en int8 (sortie, gradient d'entrée, gradient du poids) ;
+#   - fwd_dx : sortie et gradient d'entrée en int8, gradient du poids en bf16 (SwitchBack, Wortsman et al. 2023).
+# Repères (bf16, 50M tokens) : val_loss 3,462 (graine 42) ; 3,448 et 3,456 sur deux autres graines ; 28 min.
+# Bruit : 0,012. Plus bas = mieux. À temps égal, la loi des essais de zéro donne ce que vaut le gain de vitesse.
+name: int8
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+space:
+  int8: [all, fwd_dx]

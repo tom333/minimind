@@ -10,6 +10,7 @@ from .feedforward import FeedForward, MOEFeedForward
 from .grid import GridFFN
 from .memory import MemoryLayer
 from .ngram import NgramEmbedding
+from .int8 import convert_to_int8
 from .ternary import convert_to_ternary
 from .norm import RMSNorm
 from .rope import apply_rotary_pos_emb, precompute_freqs_cis  # noqa: F401
@@ -170,6 +171,8 @@ class MiniMindModel(nn.Module):
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         if getattr(config, "ternary", ""):  # matrices des blocs en −1/0/+1 (embedding et sortie restent précis)
             convert_to_ternary(self.layers, scale_mode=config.ternary, hadamard=getattr(config, "ternary_hadamard", False))
+        if getattr(config, "int8", ""):  # produits de matrices des blocs sur les cœurs tensoriels int8
+            convert_to_int8(self.layers, config.int8)
         # cos/sin RoPE précalculés : buffers (déplacés sur GPU avec le modèle) mais pas des poids
         # appris, et non sauvegardés (persistent=False)
         freqs_cos, freqs_sin = precompute_freqs_cis(

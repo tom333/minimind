@@ -176,3 +176,27 @@ def test_croissance_meme_fonction_et_gradient_dans_les_parties_ajoutees():
     assert first.self_attn.o_proj.weight.grad[:64, 64:].abs().sum() > 0  # têtes ajoutées → anciennes dimensions
     assert first.mlp.down_proj.weight.grad[64:].abs().sum() > 0  # anciens neurones → dimensions ajoutées
     assert big.model.layers[2].mlp.down_proj.weight.grad.abs().sum() > 0  # bloc ajouté
+
+
+def test_int8_proche_du_calcul_precis_et_meme_gradient_en_moyenne():
+    """Couche linéaire en entiers 8 bits (model/int8.py) : sortie et gradients proches du calcul en fp32 ; la
+    génération token par token (moins de 17 lignes) passe par le chemin de secours."""
+    from model.int8 import Int8Linear
+
+    torch.manual_seed(0)
+    for mode in ("fwd", "fwd_dx", "all"):
+        ref = torch.nn.Linear(64, 48, bias=False)
+        q = torch.nn.Linear(64, 48, bias=False)
+        q.load_state_dict(ref.state_dict())
+        q.__class__, q.mode = Int8Linear, mode
+        for rows in (40, 3):
+            x = torch.randn(2, rows, 64, requires_grad=True)
+            xq = x.detach().clone().requires_grad_()
+            g = torch.randn(2, rows, 48)
+            (ref(x) * g).sum().backward()
+            yq = q(xq)
+            (yq.float() * g).sum().backward()
+            cos = lambda a, b: torch.nn.functional.cosine_similarity(a.flatten(), b.flatten(), dim=0)
+            assert cos(yq.float(), ref(x)) > 0.999, mode
+            assert cos(xq.grad, x.grad) > 0.99 and cos(q.weight.grad, ref.weight.grad) > 0.99, mode
+            ref.weight.grad = q.weight.grad = None

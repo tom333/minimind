@@ -288,6 +288,7 @@ if __name__ == "__main__":
     parser.add_argument("--distill_topk", default=50, type=int, help="Probabilités de l'enseignant limitées à ses k meilleurs tokens (Peng et al. 2024)")
     parser.add_argument("--mask_token", default="", type=str, help="Token de masquage de la diffusion (défaut : <|buffer1|>, id 27, de notre tokenizer) ; ex. '<|fim_pad|>' pour le vocabulaire hérité de Qwen")
     parser.add_argument("--objective", default="ar", choices=["ar", "mdm", "both"], help="ar = mot à mot ; mdm = diffusion masquée (attention bidirectionnelle) ; both = alternance")
+    parser.add_argument("--int8", default="", choices=["", "fwd", "fwd_dx", "all"], help="Produits de matrices des blocs en entiers 8 bits : sortie seule, + gradient d'entrée, ou les trois (model/int8.py)")
     parser.add_argument("--ternary_start", default=0.0, type=float, help="Fraction de l'entraînement faite en 16 bits avant de passer au ternaire (0 = ternaire dès le départ)")
     parser.add_argument("--ternary_ramp", default=0.02, type=float, help="Durée (fraction des pas) de la rampe 16 bits → ternaire")
     parser.add_argument("--ternary_hadamard", default=0, type=int, choices=[0, 1], help="Rotation de Walsh-Hadamard de l'entrée des matrices ternaires")
@@ -335,6 +336,7 @@ if __name__ == "__main__":
     arch_overrides = {k: getattr(args, k) for k in ('num_attention_heads', 'num_key_value_heads', 'intermediate_size', 'head_dim') if getattr(args, k) is not None}
     if args.logit_softcap: arch_overrides['logit_softcap'] = args.logit_softcap
     if args.ternary: arch_overrides.update(ternary=args.ternary, ternary_hadamard=bool(args.ternary_hadamard))
+    if args.int8: arch_overrides['int8'] = args.int8
     arch_overrides.update(hidden_act=args.hidden_act, ffn_glu=bool(args.ffn_glu), subln=bool(args.subln), ffn_shared=bool(args.ffn_shared), mod_capacity=args.mod_capacity)
     if args.memory_layers: arch_overrides.update(memory_layers=tuple(int(v) for v in args.memory_layers.split(',')), memory_keys=args.memory_keys)
     if args.loop_layers: arch_overrides.update(loop_layers=tuple(int(v) for v in args.loop_layers.split(',')), loop_count=args.loop_count)
