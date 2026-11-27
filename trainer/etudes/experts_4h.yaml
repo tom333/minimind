@@ -1,9 +1,10 @@
-# Essai de 4 h avec deux experts de zéro, un par langue : la recette de int8_4h.yaml (150M, int8, 270M tokens), mais
-# les 270M tokens sont répartis entre un 150M français (177M tokens) et un 150M anglais (93M tokens), dans la
-# proportion du corpus (65,5 % / 34,5 %). Chaque texte est confié à l'expert de sa langue (fiche 32).
-# Repère, même recette, un seul modèle bilingue : 2,983 en 3 h 33 (FR 2,838, EN 3,247) ; 1,050 bit par octet en
-# moyenne sur les cinq jeux de test. Fiche 32 : deux experts de zéro à 200M tokens gagnent −0,048 (21M) et −0,034 (71M).
-# Prévision (non mesurée) : −0,02 à −0,03, soit ~2,95-2,96 ; 71M de 8 h : 2,967.
+# Deux experts de zéro, un par langue, entraînés EN PARALLÈLE pendant 4 h chacun (demande du 28/11) : le français ici,
+# sur la RTX 3060 (int8, recette de int8_4h.yaml), l'anglais sur Kaggle au même moment (2 T4 en distribué, fp16, même
+# recette, 150M tokens d'anglais : scripts/kaggle.sh, noyau minimind-expert-en). Chaque texte est confié à l'expert de
+# sa langue (fiche 32). Calcul total doublé, durée murale identique : la comparaison porte sur 4 h d'horloge avec deux
+# machines, pas sur un calcul égal.
+# Repère, même recette, un modèle bilingue sur une machine : 2,983 en 3 h 33 (FR 2,838, EN 3,247) ; 1,050 bit par
+# octet en moyenne sur les cinq jeux de test. 300M tokens ≈ 3 h 56 à 21 100 tokens/s (débit réel de l'essai de 4 h).
 # Bruit : 0,012. Plus bas = mieux.
 name: experts-4h
 sampler: grid
@@ -31,5 +32,4 @@ base:
   num_hidden_layers: 10
 space:
   variante:
-    fr: {part: fr, max_tokens: 177000000}
-    en: {part: en, max_tokens: 93000000}
+    fr: {part: fr, max_tokens: 300000000}
