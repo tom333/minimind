@@ -1,0 +1,39 @@
+# Experts entraînés séparément depuis zéro, sans base commune : un 21M par langue, chacun sur sa partie du corpus
+# (--part), face au 21M bilingue de taille_21m.yaml à calcul total égal (même recette, même graine, bf16).
+# Chaque expert lit autant de tokens de sa langue que le bilingue en a lu (65,5 % de français, 34,5 % d'anglais) :
+#   - budget total 200M tokens : français 131M, anglais 69M ; bilingue : loss FR 3,166, EN 3,610 (38,7 min) ;
+#   - budget total 50M tokens : français 32,76M, anglais 17,24M ; bilingue : loss FR 3,484, EN 3,968 (11,1 min).
+# Deux effets s'opposent : l'expert garde tous ses poids pour une seule langue, mais perd ce que l'autre langue lui
+# apprenait. Les deux budgets donnent le sens de l'écart quand le budget grandit.
+# Mesures : loss dans sa langue en fin d'essai ; puis bits par octet, experts routés et en collaboration
+# (trainer/eval_experts.py). Bruit : 0,012. Plus bas = mieux.
+name: experts-zero-21m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  int8: ""
+  hidden_size: 384
+  num_hidden_layers: 8
+  num_attention_heads: 4
+  num_key_value_heads: 2
+space:
+  variante:
+    fr-200: {part: fr, max_tokens: 131000000}
+    en-200: {part: en, max_tokens: 69000000}
+    fr-50: {part: fr, max_tokens: 32760000}
+    en-50: {part: en, max_tokens: 17240000}
