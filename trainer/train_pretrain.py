@@ -91,6 +91,9 @@ def save_weights(path):
 @torch.no_grad()
 def evaluate(val_loader):
     random.seed(0)  # SFT : prompt système et balises tirés au hasard par le dataset → validation reproductible
+    if args.loop_random:  # évaluation avec loop_count passages
+        loop_model = model.module if isinstance(model, DistributedDataParallel) else model
+        getattr(loop_model, '_orig_mod', loop_model).model.loop_passes = None
     model.eval()
     losses, bounds = [], []
     gen = torch.Generator(device=args.device).manual_seed(0)  # mêmes masques à chaque évaluation
@@ -141,6 +144,9 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
         use_mdm = args.objective == 'mdm' or (args.objective == 'both' and step % 2 == 1)
         if args.objective != 'ar': set_causal(model, not use_mdm)
         res = None
+        if args.loop_random:  # passages tirés hors du graphe compilé : une version compilée par nombre de passages
+            loop_model = model.module if isinstance(model, DistributedDataParallel) else model
+            getattr(loop_model, '_orig_mod', loop_model).model.loop_passes = random.Random(args.seed * 1_000_003 + step).randint(1, args.loop_count)
         with autocast_ctx:
             if use_mdm:
                 loss = mdm_loss(model, input_ids)
@@ -306,6 +312,7 @@ if __name__ == "__main__":
     parser.add_argument("--memory_lr_ratio", default=1.0, type=float, help="Multiplicateur du LR AdamW pour la table et les clés de la mémoire")
     parser.add_argument("--loop_layers", default="", type=str, help="Blocs exécutés en boucle, 'premier,dernier' (ex. '2,5') ; vide = aucune boucle")
     parser.add_argument("--loop_count", default=2, type=int, help="Nombre de passages dans les blocs en boucle")
+    parser.add_argument("--loop_random", default=0, type=int, choices=[0, 1], help="Avec --loop_layers : nombre de passages tiré au hasard de 1 à loop_count à chaque pas d'entraînement (évaluation : loop_count)")
     parser.add_argument("--loop_gate_lr_ratio", default=30.0, type=float, help="Multiplicateur du taux d'apprentissage AdamW des portes de la boucle")
     parser.add_argument("--grid_layers", default="", type=str, help="Blocs dont le FFN est remplacé par des grilles 3D, ex. '0,1,2,3,4,5,6,7' (vide = aucun)")
     parser.add_argument("--grid_count", default=16, type=int, help="Grilles 3D lues par bloc")
@@ -546,7 +553,9 @@ if __name__ == "__main__":
         from trainer.eval_detail import detailed_eval, format_metrics
         # corpus avec un champ `lang` (français / anglais) : loss par langue ; sinon sources du corpus d'origine
         groups = val_langs(args.data_path, args.val_docs)
-        metrics = detailed_eval(getattr(model.module if isinstance(model, DistributedDataParallel) else model, '_orig_mod', model.module if isinstance(model, DistributedDataParallel) else model), args.device, data=args.data_path, doc_groups=groups)
+        final_model = getattr(model.module if isinstance(model, DistributedDataParallel) else model, '_orig_mod', model.module if isinstance(model, DistributedDataParallel) else model)
+        if args.loop_random: final_model.model.loop_passes = None  # évaluation finale avec loop_count passages
+        metrics = detailed_eval(final_model, args.device, data=args.data_path, doc_groups=groups)
         if ternary_layers:  # part de zéros et poids bloqués au seuil d'arrondi (« zone morte », Tequila)
             with torch.no_grad():
                 stats = [(m.trits()[0] == 0).float().mean().item() for m in ternary_layers]

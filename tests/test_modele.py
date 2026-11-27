@@ -320,3 +320,40 @@ def test_fusion_des_poids(tmp_path):
     torch.save({"w": torch.tensor([3.0, 5.0], dtype=torch.float16)}, tmp_path / "b.pth")
     assert torch.equal(load_weights(f"{tmp_path}/a.pth+{tmp_path}/b.pth")["w"], torch.tensor([2.0, 4.0]))
     assert torch.equal(load_weights(f"{tmp_path}/a.pth")["w"], torch.tensor([1.0, 3.0]))
+
+
+def test_boucle_passages_variables():
+    """Boucle à passages variables : au-delà des portes apprises, la dernière porte sert ; sans consigne, loop_count
+    passages ; sous torch.compile, changer le nombre de passages recompile au lieu de garder l'ancien."""
+    torch.manual_seed(0)
+    config = MiniMindConfig(vocab_size=64, hidden_size=32, num_hidden_layers=4, num_attention_heads=4,
+                            num_key_value_heads=2, loop_layers=(1, 2), loop_count=2)
+    model = MiniMindForCausalLM(config).eval()
+    ids = torch.randint(0, 64, (2, 10))
+    logits = {}
+    for passes in (1, 2, 5):
+        model.model.loop_passes = passes
+        logits[passes] = model(ids).logits
+    assert not torch.allclose(logits[1], logits[2]) and not torch.allclose(logits[2], logits[5])
+    model.model.loop_passes = None
+    assert torch.allclose(model(ids).logits, logits[2])
+    compiled = torch.compile(model, backend="eager")
+    for passes in (1, 5, 1, 2):
+        model.model.loop_passes = passes
+        assert torch.allclose(compiled(ids).logits, logits[passes], atol=1e-5), passes
+
+
+def test_banc_raisonnement():
+    """Problèmes générés (corpus/raisonnement.py) : la réponse suit la solution ; prénoms de test hors entraînement."""
+    import random
+
+    from corpus.raisonnement import LANGS, make_problem, test_problems
+
+    for lang in ("fr", "en"):
+        for steps in (1, 5):
+            problem, solution, answer = make_problem(random.Random(steps), steps, lang)
+            lines = solution.splitlines()
+            assert len(lines) == steps + 2 and lines[-1].endswith(str(answer))
+            assert lines[-2].endswith(f"= {answer}.")
+        test_text = " ".join(p for p, _, _ in test_problems(lang, 4, 20))
+        assert not any(name in test_text.split() for name in LANGS[lang]["train_names"])

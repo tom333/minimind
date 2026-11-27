@@ -156,6 +156,9 @@ class MiniMindModel(nn.Module):
         # (σ(−2) = 0,12) : le modèle commence presque comme sans boucle, puis apprend à se servir des passages en plus.
         self.loop = tuple(getattr(config, "loop_layers", ()))
         self.loop_count = getattr(config, "loop_count", 1) if self.loop else 1
+        # Nombre de passages imposé (None = loop_count) : tiré au hasard à chaque pas d'entraînement par
+        # train_pretrain.py --loop_random 1, ou augmenté à l'usage (au-delà de loop_count, la dernière porte sert).
+        self.loop_passes = None
         if self.loop:
             self.loop_gates = nn.ModuleList([nn.Linear(config.hidden_size, 1) for _ in range(self.loop_count)])
             for k, gate in enumerate(self.loop_gates):
@@ -231,7 +234,8 @@ class MiniMindModel(nn.Module):
         while i < len(self.layers):
             if self.loop and i == self.loop[0]:  # groupe en boucle : même poids, plusieurs passages
                 group = self.layers[self.loop[0] : self.loop[1] + 1]
-                for gate in self.loop_gates:
+                for k in range(self.loop_passes or self.loop_count):
+                    gate = self.loop_gates[min(k, len(self.loop_gates) - 1)]
                     start = hidden_states
                     for layer in group:
                         hidden_states, _ = layer(hidden_states, position_embeddings, attention_mask=attention_mask)
