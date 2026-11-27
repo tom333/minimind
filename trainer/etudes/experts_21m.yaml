@@ -4,7 +4,10 @@
 #   - témoin : la base continue sur tout le corpus ;
 #   - par langue : français (65,5 %) et anglais (34,5 %) ;
 #   - par source : Wikipédia FR (29,7 %), web FR (35,8 %), web EN (34,5 % ; le même expert que « anglais »).
-# Même recette de reprise pour tous (taux réduit, celui du témoin de croissance_150m.yaml).
+# Même recette de reprise pour tous (taux réduit, celui du témoin de croissance_150m.yaml). Calcul en bf16, comme la
+# base (l'int8 n'a été mesuré ni à cette largeur ni en reprise). Graine 43 : la base (graine 42) a lu les 200 premiers
+# millions de tokens de son tirage ; avec la même graine, le témoin relirait ces blocs alors que les experts en
+# tirent d'autres. Ici tous lisent des blocs tirés au hasard, jamais vus par la base pour 80 % d'entre eux.
 # Mesures : loss par langue en fin d'essai ; puis bits par octet sur les cinq jeux de test, experts seuls, routés et
 # en collaboration (trainer/eval_experts.py). Bruit : 0,012. Plus bas = mieux.
 name: experts-21m
@@ -26,7 +29,8 @@ base:
   detailed_eval: 1
   eval_interval: 250
   log_interval: 50
-  seed: 42
+  seed: 43
+  int8: ""
   hidden_size: 384
   num_hidden_layers: 8
   num_attention_heads: 4

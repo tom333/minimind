@@ -4,7 +4,8 @@
 # Témoin déjà mesuré (croissance_150m.yaml, même recette, 50M tokens bilingues) : loss 2,941 ; FR 2,798 ; EN 3,201.
 #   - par langue : français (32,76M tokens) et anglais (17,24M) ;
 #   - par source : Wikipédia FR (14,86M), web FR (17,90M), web EN (le même expert que « anglais »).
-# Bruit : 0,012. Plus bas = mieux.
+# Calcul en bf16 et graine 42, comme la base et le témoin (qui ont lu tout le corpus une fois : tous relisent du texte
+# déjà vu). Bruit : 0,012. Plus bas = mieux.
 name: experts-71m
 sampler: grid
 data_file: fr_en/pretrain_fr65.jsonl
@@ -25,6 +26,7 @@ base:
   eval_interval: 250
   log_interval: 50
   seed: 42
+  int8: ""
   from_weight: s71
 space:
   variante:
