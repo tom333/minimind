@@ -1,0 +1,36 @@
+# 4 h en int8 : le meilleur modèle parti de zéro que la carte entraîne en 4 h (fiches 30 et 31).
+# La loi des essais de zéro place l'optimum à 4 h vers 100-150M paramètres ; l'int8 (sans perte, −23 % de temps sur
+# le 150M) fait lire ~25 % de tokens de plus dans le même temps. Un ~320M ne lirait que ~84M tokens en 4 h (5 800
+# tokens/s au banc) : loi 3,14, moins bon.
+# 150M (10 blocs × 1 024), corpus de la loi (fr65), 270M tokens (~3 h 40 avec compilation et évaluations).
+# Prévisions de la loi (plus bas = mieux, bruit 0,012) : int8, 270M tokens : ~2,99 ; bf16 en 4 h (~240M tokens) : ~3,01.
+# Mesuré : 150M bf16, 200M tokens en 3 h 16 : 3,028 ; 71M bf16, 1 Md de tokens (~8 h) : 2,967.
+# Ensuite : bits par octet sur les cinq jeux de test (eval_cross.py), face au 150M bf16 de 3 h 16 et au 71M de 8 h.
+name: int8-4h
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 32
+  accumulation_steps: 2
+  max_tokens: 270000000
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/int8-4h
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 4000
+  detailed_eval: 1
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 10
+space:
+  variante:
+    150m-int8: {}
