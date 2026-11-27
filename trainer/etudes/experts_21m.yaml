@@ -1,0 +1,41 @@
+# Experts entraînés séparément, petits : une base commune (le 21M entraîné sur 200M tokens bilingues, loss 3,323),
+# copiée en experts qui continuent chacun sur une partie du corpus (--part, bornes dans pretrain_fr65.jsonl.parts.json).
+# À calcul total égal (50M tokens de plus, répartis selon la taille de chaque partie) :
+#   - témoin : la base continue sur tout le corpus ;
+#   - par langue : français (65,5 %) et anglais (34,5 %) ;
+#   - par source : Wikipédia FR (29,7 %), web FR (35,8 %), web EN (34,5 % ; le même expert que « anglais »).
+# Même recette de reprise pour tous (taux réduit, celui du témoin de croissance_150m.yaml).
+# Mesures : loss par langue en fin d'essai ; puis bits par octet sur les cinq jeux de test, experts seuls, routés et
+# en collaboration (trainer/eval_experts.py). Bruit : 0,012. Plus bas = mieux.
+name: experts-21m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: experts
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  hidden_size: 384
+  num_hidden_layers: 8
+  num_attention_heads: 4
+  num_key_value_heads: 2
+  from_weight: s21
+space:
+  variante:
+    temoin: {max_tokens: 50000000}
+    fr: {part: fr, max_tokens: 32760000}
+    en: {part: en, max_tokens: 17240000}
+    wiki: {part: wikipedia_fr, max_tokens: 14860000}
+    web: {part: fineweb2_fr, max_tokens: 17900000}

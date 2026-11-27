@@ -262,3 +262,20 @@ def test_noyaux_triton_int8_identiques_au_calcul_pytorch():
     ref = (a.double() @ b.double().t()) * sa.double()[:, None] * sb.double()[None, :]
     assert ((scaled_mm(a, b, sa, sb, torch.float32).double() - ref).abs().max() / ref.abs().max()) < 1e-6
 
+
+
+def test_combinaisons_d_experts():
+    """Façons de combiner des experts (trainer/eval_experts.py) : des experts identiques donnent partout le même score ;
+    avec un bon et un mauvais expert, les routages suivent le bon, et le mélange bayésien ne perd presque rien."""
+    from trainer.eval_experts import combine
+
+    torch.manual_seed(0)
+    one = -torch.rand(1, 6, 50) * 3
+    for name, value in combine(one.expand(3, -1, -1)).items():
+        assert torch.allclose(value, one[0], atol=1e-5), name
+    good, bad = -torch.rand(1, 6, 50), -torch.rand(1, 6, 50) - 2
+    mixed = combine(torch.cat([bad, good]))
+    assert torch.allclose(mixed["routage idéal"], good[0])
+    assert torch.equal(mixed["routage causal"][:, 1:], good[0][:, 1:])  # au premier token, rien n'a encore été lu
+    assert mixed["mélange bayésien"].sum() > good.sum() - 6 * 1.0  # au plus ~log(2) de perte par bloc
+    assert mixed["moyenne"].mean() < good.mean()  # la moyenne simple paie le mauvais expert

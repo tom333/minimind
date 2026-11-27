@@ -276,6 +276,7 @@ if __name__ == "__main__":
     parser.add_argument("--ffn_shared", default=0, type=int, choices=[0, 1], help="Un seul FFN partagé par tous les blocs")
     parser.add_argument("--subln", default=0, type=int, choices=[0, 1], help="RMSNorm avant o_proj et down_proj (BitNet)")
     parser.add_argument("--ternary", default="", choices=["", "matrix", "row", "group"], help="Poids ternaires −1/0/+1 dans les blocs (échelle par matrice, par ligne ou par groupe de 128)")
+    parser.add_argument("--part", default="", type=str, help="Ne lire qu'une partie du corpus, nommée dans <data_path>.parts.json (langue ou source) : entraînement d'un expert")
     parser.add_argument("--train_subset_tokens", default=0, type=int, help="Ne garder que ~N tokens d'entraînement, tirés au hasard (étude de la répétition, avec --epochs)")
     parser.add_argument("--teacher", default="", type=str, help="Poids d'un modèle ENSEIGNANT (même tokenizer) : distillation de ses probabilités")
     parser.add_argument("--count_cache", default="", type=str, help="Dossier produit par comptage_cache.py : loss de mélange avec le prédicteur par comptage (demande --train_subset_tokens)")
@@ -414,6 +415,11 @@ if __name__ == "__main__":
     elif args.val_docs > 0:
         val_ds = PackedPretrainDataset(None if cached else raw_ds.select(sorted(val_idx)), tokenizer, args.max_seq_len, cache_path=token_caches[1])
         val_loader = DataLoader(val_ds, batch_size=args.batch_size)
+    if args.part:  # un expert ne lit qu'une partie du corpus (langue ou source) : une tranche du cache de tokens
+        assert args.packing, '--part demande --packing 1'
+        start, end = json.load(open(f'{args.data_path}.parts.json'))[args.part]
+        train_ds.tokens = train_ds.tokens[start:end]
+        Logger(f'partie « {args.part} » du corpus : {(end - start) / 1e6:.1f}M tokens')
     if args.train_subset_tokens:
         train_ds.restrict(args.train_subset_tokens)
     count_gate = None

@@ -1,0 +1,146 @@
+"""
+Experts : que valent des modèles spécialisés, seuls, routés, ou en collaboration ?
+
+Chaque expert est une copie d'un même modèle de base qui a continué son entraînement sur une partie du corpus (langue
+ou source ; option --part de train_pretrain.py). Sur les cinq jeux de test, en bits par octet (plus bas = mieux) :
+  - chaque modèle seul (dont les témoins : la base, ou la base prolongée sur tout le corpus à calcul égal) ;
+  - routage idéal    : pour chaque bloc de texte, l'expert qui le prédit le mieux (borne d'un routeur parfait) ;
+  - routage causal   : à chaque token, l'expert qui a le mieux prédit le début du bloc (un seul expert écrit) ;
+  - mélange bayésien : les experts pondérés par leur réussite sur le début du bloc (tous calculent) ;
+  - moyenne          : moyenne simple des probabilités des experts ;
+  - moyenne géom.    : moyenne des log-probabilités, renormalisée (« produit d'experts »).
+Les trois dernières sont une collaboration : tous les experts lisent le texte, donc le coût par token est multiplié
+par leur nombre.
+
+Usage : cd trainer && python eval_experts.py temoin=a.pth fr=b.pth en=c.pth --experts fr,en
+        (poids.pth@fiche.json pour une forme autre que le 71M ; fiche = {"tokenizer": …, "config": {…}})
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import torch
+import torch.nn.functional as F
+
+from trainer.eval_cross import DATA_DIR, SEQ, TEST_DIR
+
+
+@torch.no_grad()
+def expert_scores(models, group, blocks, device, batch_size=16):
+    """Log-probabilité du vrai token selon chaque modèle [modèles, blocs, SEQ−1], et selon la moyenne géométrique
+    renormalisée des modèles du groupe d'experts [blocs, SEQ−1]."""
+    single, geometric = [], []
+    for b in blocks.split(batch_size):
+        b = b.to(device)
+        target = b[:, 1:].unsqueeze(-1)
+        with torch.autocast(device, dtype=torch.bfloat16):
+            logp = torch.stack([F.log_softmax(m(b).logits[:, :-1].float(), dim=-1) for m in models])
+        single.append(logp.gather(-1, target.expand(len(models), -1, -1, -1)).squeeze(-1).cpu())
+        geometric.append(F.log_softmax(logp[group].mean(0), dim=-1).gather(-1, target).squeeze(-1).cpu())
+    return torch.cat(single, dim=1), torch.cat(geometric)
+
+
+def combine(logp):
+    """logp [experts, blocs, T] → log-probabilité du vrai token pour chaque façon de combiner les experts."""
+    k = logp.size(0)
+    before = (
+        logp.cumsum(-1) - logp
+    )  # réussite de chaque expert sur le début du bloc (sans le token courant)
+    best_block = logp.sum(-1).argmax(0)  # [blocs]
+    causal = before.argmax(
+        0, keepdim=True
+    )  # [1, blocs, T] ; au premier token : le premier expert
+    return {
+        "routage idéal": logp.gather(
+            0, best_block.view(1, -1, 1).expand(1, -1, logp.size(-1))
+        )[0],
+        "routage causal": logp.gather(0, causal)[0],
+        "mélange bayésien": torch.logsumexp(F.log_softmax(before, dim=0) + logp, dim=0),
+        "moyenne": torch.logsumexp(logp, dim=0) - math.log(k),
+    }
+
+
+if __name__ == "__main__":
+    from transformers import AutoTokenizer
+
+    from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "models", nargs="+", help="nom=poids.pth ou nom=poids.pth@fiche.json"
+    )
+    parser.add_argument(
+        "--experts",
+        required=True,
+        help="noms des modèles qui forment le groupe d'experts, ex. fr,en",
+    )
+    parser.add_argument(
+        "--tokenizer_path", default="../dataset/fr_en/tokenizer_fr65_16k"
+    )
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args()
+
+    tok = AutoTokenizer.from_pretrained(args.tokenizer_path)
+    names, models = [], []
+    for spec in args.models:
+        name, path = spec.split("=", 1)
+        path, _, fiche = path.partition("@")
+        meta = json.load(open(fiche)) if fiche else {}
+        assert not fiche or os.path.samefile(
+            os.path.join(DATA_DIR, meta["tokenizer"]), args.tokenizer_path
+        ), "même tokenizer pour tous"
+        model = MiniMindForCausalLM(
+            MiniMindConfig(vocab_size=len(tok), **meta.get("config", {}))
+        )
+        model.load_state_dict(
+            {k: v.float() for k, v in torch.load(path, map_location="cpu").items()}
+        )
+        names.append(name)
+        models.append(model.to(args.device).eval())
+    group = [names.index(n) for n in args.experts.split(",")]
+    bos, eos = tok.bos_token_id, tok.eos_token_id
+    rows = {}
+    for f in sorted(os.listdir(TEST_DIR)):
+        texts = [
+            json.loads(line)["text"]
+            for line in open(os.path.join(TEST_DIR, f), encoding="utf-8")
+        ]
+        ids = [
+            t
+            for doc in tok(texts, add_special_tokens=False).input_ids
+            for t in [bos] + doc + [eos]
+        ]
+        blocks = torch.tensor(ids[: len(ids) // SEQ * SEQ]).view(-1, SEQ)
+        n_bytes = sum(len(t.encode("utf-8")) for t in texts) * (
+            blocks.numel() / len(ids)
+        )
+        bpb = lambda lp: -lp.sum().item() / math.log(2) / n_bytes
+        single, geometric = expert_scores(models, group, blocks, args.device)
+        row = {n: bpb(single[i]) for i, n in enumerate(names)}
+        row.update({k: bpb(v) for k, v in combine(single[group]).items()})
+        row["moyenne géom."] = bpb(geometric)
+        chosen = (
+            single[group].sum(-1).argmax(0)
+        )  # expert retenu par le routage idéal, bloc par bloc
+        row["choix du routage idéal"] = " ".join(
+            f"{names[g]} {(chosen == i).float().mean().item():.0%}"
+            for i, g in enumerate(group)
+        )
+        rows[f[:-6]] = row
+        print(
+            f"{f[:-6]} : "
+            + "  ".join(
+                f"{k} {v:.3f}" if isinstance(v, float) else f"{k} [{v}]"
+                for k, v in row.items()
+            ),
+            flush=True,
+        )
+    cols = [k for k in next(iter(rows.values())) if k != "choix du routage idéal"]
+    print("\n" + f"{'jeu de test (bits/octet)':26}" + "".join(f"{c:>18}" for c in cols))
+    for t, row in rows.items():
+        print(f"{t:26}" + "".join(f"{row[c]:18.3f}" for c in cols))

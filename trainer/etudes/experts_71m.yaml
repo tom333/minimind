@@ -1,0 +1,34 @@
+# Experts entraînés séparément, à partir de notre 71M de 8 h (1 Md de tokens bilingues, loss 2,967 ; FR 2,823, EN 3,228).
+# Même protocole que experts_21m.yaml : la base est copiée en experts qui continuent chacun sur une partie du corpus, à
+# calcul total égal (50M tokens de plus au total).
+# Témoin déjà mesuré (croissance_150m.yaml, même recette, 50M tokens bilingues) : loss 2,941 ; FR 2,798 ; EN 3,201.
+#   - par langue : français (32,76M tokens) et anglais (17,24M) ;
+#   - par source : Wikipédia FR (14,86M), web FR (17,90M), web EN (le même expert que « anglais »).
+# Bruit : 0,012. Plus bas = mieux.
+name: experts-71m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: experts
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  from_weight: s71
+space:
+  variante:
+    fr: {part: fr, max_tokens: 32760000}
+    en: {part: en, max_tokens: 17240000}
+    wiki: {part: wikipedia_fr, max_tokens: 14860000}
+    web: {part: fineweb2_fr, max_tokens: 17900000}
