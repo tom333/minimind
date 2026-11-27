@@ -87,80 +87,50 @@ def _scaled_mm_kernel(
     )
 
 
+# Arrondis : réglages (lignes par programme, tuiles, fils) choisis par Triton à la première exécution, par forme.
+@triton.autotune(configs=[triton.Config({}, num_warps=w) for w in (4, 8, 16)], key=["C", "ROWS"])
 @triton.jit
-def _quant_rows_kernel(
-    x_ptr,
-    q_ptr,
-    s_ptr,
-    seed_ptr,
-    C,
-    stride,
-    QMAX: tl.constexpr,
-    STOCHASTIC: tl.constexpr,
-    BLOCK_C: tl.constexpr,
-):
-    r = tl.program_id(0)
+def _quant_rows_kernel(x_ptr, q_ptr, s_ptr, seed_ptr, R, C, stride, QMAX: tl.constexpr, STOCHASTIC: tl.constexpr,
+                       BLOCK_C: tl.constexpr, ROWS: tl.constexpr):
+    rows = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
     cols = tl.arange(0, BLOCK_C)
-    mask = cols < C
-    x = tl.load(x_ptr + r * stride + cols, mask=mask, other=0.0).to(tl.float32)
-    s = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) / QMAX
-    y = x / s
+    mask = (rows[:, None] < R) & (cols[None, :] < C)
+    x = tl.load(x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0).to(tl.float32)
+    s = tl.maximum(tl.max(tl.abs(x), axis=1), 1e-12) / QMAX
+    y = x / s[:, None]
     if STOCHASTIC:  # arrondi au hasard, sans biais : vers le haut avec une probabilité égale à la partie décimale
-        y = tl.floor(y + tl.rand(tl.load(seed_ptr), r * C + cols))
+        y = tl.floor(y + tl.rand(tl.load(seed_ptr), rows[:, None] * C + cols[None, :]))
     else:
         y = tl.floor(y + 0.5)
     y = tl.minimum(tl.maximum(y, -QMAX), QMAX)
-    tl.store(q_ptr + r * C + cols, y.to(tl.int8), mask=mask)
-    tl.store(s_ptr + r, s)
+    tl.store(q_ptr + rows[:, None] * C + cols[None, :], y.to(tl.int8), mask=mask)
+    tl.store(s_ptr + rows, s, mask=rows < R)
 
 
+@triton.autotune(configs=[triton.Config(dict(BLOCK_R=r, BLOCK_C=c), num_warps=w)
+                          for r in (16, 32) for c in (64, 128) for w in (4, 8)], key=["R", "C"])
 @triton.jit
-def _col_absmax_kernel(
-    x_ptr,
-    amax_ptr,
-    R,
-    C,
-    stride,
-    ROWS_PER_PROG: tl.constexpr,
-    BLOCK_R: tl.constexpr,
-    BLOCK_C: tl.constexpr,
-):
+def _col_absmax_kernel(x_ptr, amax_ptr, R, C, stride, ROWS_PER_PROG: tl.constexpr, BLOCK_R: tl.constexpr,
+                       BLOCK_C: tl.constexpr):
     cols = tl.program_id(1) * BLOCK_C + tl.arange(0, BLOCK_C)
     m = tl.zeros((BLOCK_C,), dtype=tl.float32)
-    for r0 in range(
-        tl.program_id(0) * ROWS_PER_PROG,
-        (tl.program_id(0) + 1) * ROWS_PER_PROG,
-        BLOCK_R,
-    ):
+    for r0 in range(tl.program_id(0) * ROWS_PER_PROG, (tl.program_id(0) + 1) * ROWS_PER_PROG, BLOCK_R):
         rows = r0 + tl.arange(0, BLOCK_R)
         mask = (rows[:, None] < R) & (cols[None, :] < C)
-        x = tl.load(
-            x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0
-        ).to(tl.float32)
+        x = tl.load(x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0).to(tl.float32)
         m = tl.maximum(m, tl.max(tl.abs(x), axis=0))
-    tl.atomic_max(amax_ptr + cols, m, mask=cols < C)
+    tl.atomic_max(amax_ptr + cols, m, mask=cols < C)  # maximum : répéter le noyau (réglage) ne change rien
 
 
+@triton.autotune(configs=[triton.Config(dict(BLOCK_R=r, BLOCK_C=c), num_warps=w)
+                          for r in (64, 128) for c in (32, 64) for w in (4, 8)], key=["R", "C"])
 @triton.jit
-def _quant_cols_t_kernel(
-    x_ptr,
-    amax_ptr,
-    q_ptr,
-    seed_ptr,
-    R,
-    C,
-    stride,
-    QMAX: tl.constexpr,
-    STOCHASTIC: tl.constexpr,
-    BLOCK_R: tl.constexpr,
-    BLOCK_C: tl.constexpr,
-):
+def _quant_cols_t_kernel(x_ptr, amax_ptr, q_ptr, seed_ptr, R, C, stride, QMAX: tl.constexpr,
+                         STOCHASTIC: tl.constexpr, BLOCK_R: tl.constexpr, BLOCK_C: tl.constexpr):
     rows = tl.program_id(0) * BLOCK_R + tl.arange(0, BLOCK_R)
     cols = tl.program_id(1) * BLOCK_C + tl.arange(0, BLOCK_C)
     mask = (rows[:, None] < R) & (cols[None, :] < C)
-    x = tl.load(
-        x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0
-    ).to(tl.float32)
+    x = tl.load(x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0).to(tl.float32)
     s = tl.maximum(tl.load(amax_ptr + cols, mask=cols < C, other=1.0), 1e-12) / QMAX
     y = x / s[None, :]
     if STOCHASTIC:
@@ -169,9 +139,7 @@ def _quant_cols_t_kernel(
         y = tl.floor(y + 0.5)
     y = tl.minimum(tl.maximum(y, -QMAX), QMAX).to(tl.int8)
     mask_t = (cols[:, None] < C) & (rows[None, :] < R)
-    tl.store(
-        q_ptr + cols[:, None] * R + rows[None, :], tl.trans(y), mask=mask_t
-    )  # qᵀ [C, R]
+    tl.store(q_ptr + cols[:, None] * R + rows[None, :], tl.trans(y), mask=mask_t)  # qᵀ [C, R]
 
 
 def _seed(device):
@@ -184,17 +152,10 @@ def quant_rows(x: Tensor, qmax: int, stochastic: bool) -> tuple[Tensor, Tensor]:
     R, C = x.shape
     q = torch.empty(R, C, device=x.device, dtype=torch.int8)
     s = torch.empty(R, device=x.device, dtype=torch.float32)
-    _quant_rows_kernel[(R,)](
-        x,
-        q,
-        s,
-        _seed(x.device),
-        C,
-        x.stride(0),
-        QMAX=qmax,
-        STOCHASTIC=stochastic,
-        BLOCK_C=triton.next_power_of_2(C),
-    )
+    block_c = triton.next_power_of_2(C)
+    rows = max(2, min(8, 8192 // block_c))  # lignes par programme : ~8 000 valeurs par programme
+    _quant_rows_kernel[(triton.cdiv(R, rows),)](x, q, s, _seed(x.device), R, C, x.stride(0), QMAX=qmax,
+                                                 STOCHASTIC=stochastic, BLOCK_C=block_c, ROWS=rows)
     return q, s
 
 
@@ -210,31 +171,12 @@ def quant_cols_t(x: Tensor, qmax: int, stochastic: bool) -> tuple[Tensor, Tensor
     assert x.dim() == 2 and x.stride(1) == 1
     R, C = x.shape
     amax = torch.zeros(C, device=x.device, dtype=torch.float32)
-    rows_per_prog, block_c = 1024, 64
-    _col_absmax_kernel[(triton.cdiv(R, rows_per_prog), triton.cdiv(C, block_c))](
-        x,
-        amax,
-        R,
-        C,
-        x.stride(0),
-        ROWS_PER_PROG=rows_per_prog,
-        BLOCK_R=32,
-        BLOCK_C=block_c,
-    )
+    rows_per_prog = 1024
+    _col_absmax_kernel[lambda m: (triton.cdiv(R, rows_per_prog), triton.cdiv(C, m["BLOCK_C"]))](
+        x, amax, R, C, x.stride(0), ROWS_PER_PROG=rows_per_prog)
     q = torch.empty(C, R, device=x.device, dtype=torch.int8)
-    _quant_cols_t_kernel[(triton.cdiv(R, 64), triton.cdiv(C, 64))](
-        x,
-        amax,
-        q,
-        _seed(x.device),
-        R,
-        C,
-        x.stride(0),
-        QMAX=qmax,
-        STOCHASTIC=stochastic,
-        BLOCK_R=64,
-        BLOCK_C=64,
-    )
+    _quant_cols_t_kernel[lambda m: (triton.cdiv(R, m["BLOCK_R"]), triton.cdiv(C, m["BLOCK_C"]))](
+        x, amax, q, _seed(x.device), R, C, x.stride(0), QMAX=qmax, STOCHASTIC=stochastic)
     return q, amax.clamp(min=1e-12) / qmax
 
 

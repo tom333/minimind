@@ -6,6 +6,7 @@ from torch import nn
 from transformers.activations import ACT2FN
 
 from .config import MiniMindConfig
+from .int8 import fused_projections
 from .norm import RMSNorm
 
 
@@ -74,7 +75,11 @@ class FeedForward(nn.Module):
         self.sub_norm = RMSNorm(intermediate_size, eps=config.rms_norm_eps) if config.subln else nn.Identity()
 
     def forward(self, x):
-        h = self.act_fn(self.gate_proj(x)) * self.up_proj(x) if self.glu else self.act_fn(self.up_proj(x))
+        if self.glu:  # en int8, porte et montée en un seul produit (model/int8.py)
+            gate, up = fused_projections(x, (self.gate_proj, self.up_proj))
+            h = self.act_fn(gate) * up
+        else:
+            h = self.act_fn(self.up_proj(x))
         return self.down_proj(self.sub_norm(h))
 
 
