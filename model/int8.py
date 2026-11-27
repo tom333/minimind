@@ -62,7 +62,9 @@ def _operand(t, along_rows, stochastic, qmax, rotate):
     if rotate:  # rotation de Hadamard le long de la dimension sommée (appliquée aux deux facteurs du produit)
         t = hadamard_rows(t if along_rows else t.t().contiguous())
         along_rows = True
-    if t.is_cuda:
+    # par ligne sous torch.compile : opérations PyTorch, que le compilateur fusionne avec l'opération qui produit le
+    # tenseur (norme, activation) ; −1 % de temps par pas mesuré (fiche 31). Sinon, noyaux Triton dédiés.
+    if t.is_cuda and not (along_rows and torch.compiler.is_compiling()):
         from .int8_triton import quant_cols_t, quant_rows
 
         return (quant_rows if along_rows else quant_cols_t)(t.contiguous(), qmax, stochastic)

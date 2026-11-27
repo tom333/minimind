@@ -1,0 +1,27 @@
+# Muon : nombre d'itérations de Newton-Schulz (orthogonalisation de la mise à jour). 5 par défaut ; chaque itération
+# fait des produits de matrices bf16 sur toutes les matrices des blocs (~50 ms par pas sur le 71M, ~10 % du pas en
+# int8). Question : 4 ou 3 itérations suffisent-elles à qualité égale, pour gagner 2 à 4 % de temps ?
+# 71M, recette de référence, produits des blocs en int8 (défaut), 50M tokens, même graine. Repère : int8 à 5 itérations
+# 3,4615 en 24,1 min (étude int8_triton.yaml, noyaux de la première version). Bruit : 0,012. Plus bas = mieux.
+name: muon-ns
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+space:
+  muon_ns_steps: [5, 4, 3]
