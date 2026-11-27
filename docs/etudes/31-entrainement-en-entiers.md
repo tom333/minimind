@@ -51,6 +51,16 @@ Où part le temps d'un pas du 71M (temps de carte) :
 | Reste (sortie, Muon, normes, attention) | ~310 ms | ~290 ms | ~275 ms |
 | Total | 600 ms | 576 ms | 516 ms |
 
+Suite (après-midi du 27/11), int8 par défaut :
+
+| Mesure | Résultat | Repère |
+|---|---|---|
+| Arrondi par ligne confié à torch.compile (fusionné avec la norme ou l'activation) | −0,7 % (71M) et −1,2 % (150M) de temps de carte par pas | noyau Triton dédié |
+| 71M, entraînement réel, version finale | **22,5 min**, loss 3,463 | bf16 28,1 min, 3,462 (−20 %) |
+| Muon à 4 itérations de Newton-Schulz au lieu de 5 | 22,9 min, loss 3,459 : aucun gain de temps mesurable | 5 itérations : 22,5 min, 3,463 |
+| Muon à 3 itérations | 23,0 min, loss 3,479 (+0,016, au-dessus du bruit) | idem |
+| Pas complet au banc, même séance : 71M / 150M / ~320M (24 × 1 024, lot 16) | +19 % / +20 % / **+28 %** de débit | bf16 |
+
 ## Conclusion
 
 - **Le 8 bits est sans perte et, avec des noyaux dédiés, plus rapide** : même loss à 0,002 près à chaque évaluation,
@@ -65,13 +75,15 @@ Où part le temps d'un pas du 71M (temps de carte) :
 - **La rotation de Hadamard aide le ternaire (−0,026) mais aggrave le 4 bits** quand elle porte sur les trois
   produits (+0,05), et coûte 45 à 60 % de temps sous forme de produit de matrices.
 - **Pistes essayées sans gain** : regrouper les projections q/k/v et porte/montée (~1 %, retiré) ; plusieurs lignes
-  par programme d'arrondi (plus lent) ; couche de sortie en int8 (−8 %).
+  par programme d'arrondi (plus lent) ; couche de sortie en int8 (−8 %) ; Muon à 4 ou 3 itérations (aucun gain de temps
+  mesurable, 3 itérations dégradent la loss). Confier l'arrondi par ligne au compilateur : −1 %, gardé.
+- **Le gain grandit avec la taille** : +19 % de débit au banc pour le 71M, +20 % pour le 150M, +28 % pour un ~320M.
 
 **Limites.** Une graine par variante ; 50M tokens. Les publications qui annoncent un 4 bits sans perte (NVFP4,
 Quartet) utilisent des échelles par blocs de 16 à 32 valeurs, appliquées par le matériel des cartes Blackwell, et
 BitNet v2 ne passe au 4 bits qu'en fin d'entraînement ; ni l'un ni l'autre n'est testé ici. Les arrondis restent
 deux fois au-dessus de leur coût minimal en mémoire.
 
-**Reproduire.** `--int8 all` (`--int_bits 4`, `--int_hadamard 1`, `--ternary row`) ; `model/int8.py`,
-`model/int8_triton.py` ; études `int8.yaml`, `int4.yaml`, `ternaire_4bits.yaml`, `int8_triton.yaml` ;
+**Reproduire.** `--int8 all` (défaut automatique sur carte Ampere en bf16 ; `--int8 ""` pour le bf16) (`--int_bits 4`, `--int_hadamard 1`, `--ternary row`) ; `model/int8.py`,
+`model/int8_triton.py` ; études `int8.yaml`, `int4.yaml`, `ternaire_4bits.yaml`, `int8_triton.yaml`, `muon_ns.yaml` ;
 `trainer/bench_speed.py`.
