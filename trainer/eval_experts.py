@@ -8,8 +8,10 @@ ou source ; option --part de train_pretrain.py). Sur les cinq jeux de test, en b
   - routage causal   : à chaque token, l'expert qui a le mieux prédit le début du bloc (un seul expert écrit) ;
   - mélange bayésien : les experts pondérés par leur réussite sur le début du bloc (tous calculent) ;
   - moyenne          : moyenne simple des probabilités des experts ;
-  - moyenne géom.    : moyenne des log-probabilités, renormalisée (« produit d'experts »).
-Les trois dernières sont une collaboration : tous les experts lisent le texte, donc le coût par token est multiplié
+  - moyenne géom.    : moyenne des log-probabilités, renormalisée (« produit d'experts ») ;
+  - combineur appris : un petit FFN en sortie lit l'état final de chaque expert et pondère leurs probabilités, token
+                       par token (option --gate_data : tokens hors test sur lesquels il est entraîné, experts figés).
+Les quatre dernières sont une collaboration : tous les experts lisent le texte, donc le coût par token est multiplié
 par leur nombre.
 
 Usage : cd trainer && python eval_experts.py temoin=a.pth fr=b.pth en=c.pth --experts fr,en
@@ -24,25 +26,69 @@ import sys
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+import numpy as np
 import torch
 import torch.nn.functional as F
+from torch import nn
 
 from trainer.eval_cross import DATA_DIR, SEQ, TEST_DIR
 
 
 @torch.no_grad()
-def expert_scores(models, group, blocks, device, batch_size=16):
-    """Log-probabilité du vrai token selon chaque modèle [modèles, blocs, SEQ−1], et selon la moyenne géométrique
-    renormalisée des modèles du groupe d'experts [blocs, SEQ−1]."""
-    single, geometric = [], []
+def read(models, b, device):
+    """Un lot lu par chaque modèle : log-probabilités sur tout le vocabulaire [modèles, lot, SEQ−1, vocabulaire] et
+    états finaux [lot, SEQ−1, largeur], un par modèle."""
+    logp, states = [], []
+    with torch.autocast(device, dtype=torch.bfloat16):
+        for m in models:
+            out = m(b)
+            logp.append(F.log_softmax(out.logits[:, :-1].float(), dim=-1))
+            states.append(out.hidden_states[:, :-1].float())
+    return torch.stack(logp), states
+
+
+def gated(gate, states, logp):
+    """Mélange pondéré par le combineur : états finaux des experts → un poids par expert ; logp [experts, lot, T]."""
+    return torch.logsumexp(F.log_softmax(gate(torch.cat(states, dim=-1)), dim=-1) + logp.permute(1, 2, 0), dim=-1)
+
+
+def train_gate(experts, blocks, device, batch_size=16):
+    """Combineur appris : un petit FFN qui lit l'état final de chaque expert (figé) et rend un poids par expert pour
+    le token suivant, entraîné une passe sur des blocs hors test à maximiser la probabilité du mélange. Sa dernière
+    couche part de zéro : au départ, c'est la moyenne simple."""
+    torch.manual_seed(0)
+    gate = nn.Sequential(nn.Linear(sum(m.config.hidden_size for m in experts), 256), nn.GELU(), nn.Linear(256, len(experts))).to(device)
+    nn.init.zeros_(gate[-1].weight), nn.init.zeros_(gate[-1].bias)
+    opt = torch.optim.AdamW(gate.parameters(), lr=1e-3)
+    losses = []
+    for b in blocks[torch.randperm(len(blocks))].split(batch_size):
+        b = b.to(device)
+        logp, states = read(experts, b, device)
+        loss = -gated(gate, states, logp.gather(-1, b[:, 1:, None].expand(len(experts), -1, -1, -1)).squeeze(-1)).mean()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        losses.append(loss.item())
+    n = max(1, len(losses) // 10)
+    print(f"combineur appris : {len(losses)} pas, loss du mélange {sum(losses[:n]) / n:.3f} (début) → {sum(losses[-n:]) / n:.3f} (fin)", flush=True)
+    return gate.eval()
+
+
+@torch.no_grad()
+def expert_scores(models, group, blocks, device, gate=None, batch_size=16):
+    """Log-probabilité du vrai token selon chaque modèle [modèles, blocs, SEQ−1], selon la moyenne géométrique
+    renormalisée des modèles du groupe d'experts [blocs, SEQ−1], et selon le combineur appris s'il est fourni."""
+    single, geometric, learned = [], [], []
     for b in blocks.split(batch_size):
         b = b.to(device)
         target = b[:, 1:].unsqueeze(-1)
-        with torch.autocast(device, dtype=torch.bfloat16):
-            logp = torch.stack([F.log_softmax(m(b).logits[:, :-1].float(), dim=-1) for m in models])
-        single.append(logp.gather(-1, target.expand(len(models), -1, -1, -1)).squeeze(-1).cpu())
+        logp, states = read(models, b, device)
+        true = logp.gather(-1, target.expand(len(models), -1, -1, -1)).squeeze(-1)
+        single.append(true.cpu())
         geometric.append(F.log_softmax(logp[group].mean(0), dim=-1).gather(-1, target).squeeze(-1).cpu())
-    return torch.cat(single, dim=1), torch.cat(geometric)
+        if gate is not None:
+            learned.append(gated(gate, [states[g] for g in group], true[group]).cpu())
+    return torch.cat(single, dim=1), torch.cat(geometric), torch.cat(learned) if learned else None
 
 
 def combine(logp):
@@ -82,6 +128,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--tokenizer_path", default="../dataset/fr_en/tokenizer_fr65_16k"
     )
+    parser.add_argument(
+        "--gate_data",
+        default="",
+        help="cache de tokens hors test (.npy) : entraîne dessus le combineur appris et ajoute sa colonne",
+    )
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
 
@@ -103,6 +154,10 @@ if __name__ == "__main__":
         names.append(name)
         models.append(model.to(args.device).eval())
     group = [names.index(n) for n in args.experts.split(",")]
+    gate = None
+    if args.gate_data:
+        held_out = torch.from_numpy(np.load(args.gate_data).astype(np.int64))
+        gate = train_gate([models[g] for g in group], held_out[: len(held_out) // SEQ * SEQ].view(-1, SEQ), args.device)
     bos, eos = tok.bos_token_id, tok.eos_token_id
     rows = {}
     for f in sorted(os.listdir(TEST_DIR)):
@@ -120,10 +175,12 @@ if __name__ == "__main__":
             blocks.numel() / len(ids)
         )
         bpb = lambda lp: -lp.sum().item() / math.log(2) / n_bytes
-        single, geometric = expert_scores(models, group, blocks, args.device)
+        single, geometric, learned = expert_scores(models, group, blocks, args.device, gate)
         row = {n: bpb(single[i]) for i, n in enumerate(names)}
         row.update({k: bpb(v) for k, v in combine(single[group]).items()})
         row["moyenne géom."] = bpb(geometric)
+        if gate is not None:
+            row["combineur appris"] = bpb(learned)
         chosen = (
             single[group].sum(-1).argmax(0)
         )  # expert retenu par le routage idéal, bloc par bloc

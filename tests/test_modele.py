@@ -279,3 +279,35 @@ def test_combinaisons_d_experts():
     assert torch.equal(mixed["routage causal"][:, 1:], good[0][:, 1:])  # au premier token, rien n'a encore été lu
     assert mixed["mélange bayésien"].sum() > good.sum() - 6 * 1.0  # au plus ~log(2) de perte par bloc
     assert mixed["moyenne"].mean() < good.mean()  # la moyenne simple paie le mauvais expert
+
+
+def test_combineur_appris():
+    """Combineur appris (trainer/eval_experts.py) : deux experts qui ne savent prédire que sur une moitié du
+    vocabulaire chacun ; le petit FFN, qui lit leur état final, apprend à suivre celui qui sait et bat la moyenne."""
+    from types import SimpleNamespace
+
+    import torch.nn.functional as F
+
+    from trainer.eval_experts import combine, gated, read, train_gate
+
+    vocab = 16
+
+    class Expert:  # sait que le token suivant est le token courant + 1, mais seulement sur sa moitié du vocabulaire
+        def __init__(self, low):
+            self.low, self.config = low, SimpleNamespace(hidden_size=vocab)
+
+        def __call__(self, b):
+            knows = ((b < vocab // 2) == self.low).unsqueeze(-1)
+            logits = torch.where(knows, F.one_hot((b + 1) % vocab, vocab) * 8.0, torch.zeros(()))
+            return SimpleNamespace(logits=logits, hidden_states=F.one_hot(b, vocab).float())
+
+    torch.manual_seed(0)
+    experts = [Expert(True), Expert(False)]
+    blocks = (torch.randint(0, vocab, (1100, 1)) + torch.arange(12)) % vocab
+    gate = train_gate(experts, blocks[:1000], "cpu", batch_size=4)
+    test = blocks[1000:]
+    logp, states = read(experts, test, "cpu")
+    true = logp.gather(-1, test[:, 1:, None].expand(2, -1, -1, -1)).squeeze(-1)
+    with torch.no_grad():
+        learned = gated(gate, states, true)
+    assert learned.mean() > combine(true)["moyenne"].mean() + 0.3
