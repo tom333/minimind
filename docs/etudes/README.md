@@ -12,6 +12,7 @@ au même titre que les autres.
 - **Repères** : hasard 8,76 ; fréquences des tokens seules 7,40 ; réglages d'origine à 50M tokens 2,95.
 - **Budget** : 20 minutes suffisent pour juger une optimisation. Un ajout de capacité se juge sur un run long (étude 06).
 - **Suivi** : chaque run est enregistré dans MLflow, chaque campagne dans une étude Optuna.
+- **Calcul** : depuis le 27 novembre, les produits de matrices des blocs passent en int8 par défaut sur carte Ampere (sans perte, −14 à −23 % de temps, fiche 31) ; `int8: ""` dans une étude rétablit le bf16 des fiches antérieures.
 
 ## Synthèse
 

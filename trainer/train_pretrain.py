@@ -288,7 +288,7 @@ if __name__ == "__main__":
     parser.add_argument("--distill_topk", default=50, type=int, help="Probabilités de l'enseignant limitées à ses k meilleurs tokens (Peng et al. 2024)")
     parser.add_argument("--mask_token", default="", type=str, help="Token de masquage de la diffusion (défaut : <|buffer1|>, id 27, de notre tokenizer) ; ex. '<|fim_pad|>' pour le vocabulaire hérité de Qwen")
     parser.add_argument("--objective", default="ar", choices=["ar", "mdm", "both"], help="ar = mot à mot ; mdm = diffusion masquée (attention bidirectionnelle) ; both = alternance")
-    parser.add_argument("--int8", default="", choices=["", "fwd", "fwd_dx", "all"], help="Produits de matrices des blocs en entiers 8 bits : sortie seule, + gradient d'entrée, ou les trois (model/int8.py)")
+    parser.add_argument("--int8", default="auto", choices=["auto", "", "fwd", "fwd_dx", "all"], help="Produits de matrices des blocs en entiers 8 bits : sortie seule, + gradient d'entrée, ou les trois (model/int8.py, fiche 31). auto (défaut) = all sur carte Ampere ou plus récente en bf16, sinon désactivé ; \"\" = désactivé")
     parser.add_argument("--int_bits", default=8, type=int, choices=[8, 4], help="Avec --int8 : arrondi sur 8 bits, ou sur 4 (valeurs de −7 à 7, calculées par le produit int8 : mesure de qualité)")
     parser.add_argument("--int_hadamard", default=0, type=int, choices=[0, 1], help="Avec --int8 : rotation de Walsh-Hadamard le long de la dimension sommée, avant l'arrondi")
     parser.add_argument("--ternary_start", default=0.0, type=float, help="Fraction de l'entraînement faite en 16 bits avant de passer au ternaire (0 = ternaire dès le départ)")
@@ -316,6 +316,7 @@ if __name__ == "__main__":
     parser.add_argument("--ngram_dim", default=64, type=int, help="Largeur des lignes des tables de n-grammes")
     parser.add_argument("--detailed_eval", default=0, type=int, choices=[0, 1], help="Évaluation détaillée en fin de run (par source, par fréquence de token)")
     parser.add_argument("--optimizer", default="adamw", choices=["adamw", "muon"], help="muon = Muon pour les matrices des blocs + AdamW pour le reste")
+    parser.add_argument("--muon_ns_steps", default=5, type=int, help="Itérations de Newton-Schulz de Muon (orthogonalisation de la mise à jour)")
     parser.add_argument("--muon_lr", default=0.02, type=float, help="LR de pointe de Muon (suit le même warmup/cosinus que l'AdamW)")
     parser.add_argument("--packing", default=0, type=int, choices=[0, 1], help="Sequence packing : blocs pleins sans padding (0=non, 1=oui)")
     parser.add_argument("--max_tokens", default=0, type=int, help="Budget de tokens traités (batch_size*max_seq_len par step) ; 0 = epochs complètes")
@@ -338,6 +339,10 @@ if __name__ == "__main__":
     arch_overrides = {k: getattr(args, k) for k in ('num_attention_heads', 'num_key_value_heads', 'intermediate_size', 'head_dim') if getattr(args, k) is not None}
     if args.logit_softcap: arch_overrides['logit_softcap'] = args.logit_softcap
     if args.ternary: arch_overrides.update(ternary=args.ternary, ternary_hadamard=bool(args.ternary_hadamard))
+    if args.int8 == 'auto':  # int8 sans perte et plus rapide (fiche 31) ; noyaux mesurés sur Ampere, en bf16
+        ampere = args.device.startswith('cuda') and torch.cuda.is_available() and torch.cuda.get_device_capability() >= (8, 0)
+        args.int8 = 'all' if ampere and args.dtype == 'bfloat16' else ''
+    Logger(f"Produits des blocs : {'int8 (' + args.int8 + ')' if args.int8 else args.dtype}")
     if args.int8: arch_overrides.update(int8=args.int8, int_bits=args.int_bits, int_hadamard=bool(args.int_hadamard))
     arch_overrides.update(hidden_act=args.hidden_act, ffn_glu=bool(args.ffn_glu), subln=bool(args.subln), ffn_shared=bool(args.ffn_shared), mod_capacity=args.mod_capacity)
     if args.memory_layers: arch_overrides.update(memory_layers=tuple(int(v) for v in args.memory_layers.split(',')), memory_keys=args.memory_keys)
@@ -447,7 +452,7 @@ if __name__ == "__main__":
     if loop_params: optimizer.add_param_group({'params': loop_params, 'weight_decay': 0.0, 'lr_ratio': args.loop_gate_lr_ratio})
     optimizers = [optimizer]
     if args.optimizer == 'muon':
-        optimizers.append(torch.optim.Muon([{'params': muon_params, 'lr_ratio': args.muon_lr / args.learning_rate}], lr=args.muon_lr, weight_decay=args.weight_decay))
+        optimizers.append(torch.optim.Muon([{'params': muon_params, 'lr_ratio': args.muon_lr / args.learning_rate}], lr=args.muon_lr, weight_decay=args.weight_decay, ns_steps=args.muon_ns_steps))
         if core_params:
             from trainer.muon import MuonAdamW
             optimizers.append(MuonAdamW([{'params': core_params, 'use_muon': True, 'lr_ratio': args.muon_lr / args.learning_rate, 'weight_decay': args.weight_decay, 'lr': args.muon_lr}]))
