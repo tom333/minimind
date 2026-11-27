@@ -1,0 +1,32 @@
+# Experts entraînés séparément depuis zéro, à 71M : un modèle par langue, chacun sur sa partie du corpus (--part),
+# face au 71M bilingue de regime.yaml (essai « reference », t3) à tokens égaux : 200M au total, répartis comme dans le
+# corpus (français 131M, anglais 69M). Même recette, même graine.
+# Repère : bilingue 3,120 ; FR 2,969 ; EN 3,394 (96,3 min en bf16).
+# Ce qu'a donné le 21M (experts_zero_21m.yaml) : perdant à 50M tokens (+0,078), gagnant à 200M (−0,048).
+# Question : le gain tient-il quand le modèle est trois fois plus gros, donc moins à l'étroit ?
+# Calcul en int8 (fiche 31 : même loss que le bf16 à 0,002 près à chaque évaluation, 20 % plus rapide).
+# Bruit : 0,012. Plus bas = mieux.
+name: experts-zero-71m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 1000
+  log_interval: 200
+  seed: 42
+  int8: all
+space:
+  variante:
+    fr: {part: fr, max_tokens: 131000000}
+    en: {part: en, max_tokens: 69000000}

@@ -35,16 +35,21 @@ from trainer.eval_cross import DATA_DIR, SEQ, TEST_DIR
 
 
 @torch.no_grad()
-def read(models, b, device):
-    """Un lot lu par chaque modèle : log-probabilités sur tout le vocabulaire [modèles, lot, SEQ−1, vocabulaire] et
-    états finaux [lot, SEQ−1, largeur], un par modèle."""
-    logp, states = [], []
+def read(models, b, device, group=()):
+    """Un lot lu par chaque modèle : log-probabilité du vrai token [modèles, lot, SEQ−1], états finaux [lot, SEQ−1,
+    largeur] (un par modèle), et moyenne sur le groupe des log-probabilités de tout le vocabulaire (None sans
+    groupe). Une seule table de vocabulaire en mémoire à la fois."""
+    target = b[:, 1:].unsqueeze(-1)
+    true, states, mean = [], [], None
     with torch.autocast(device, dtype=torch.bfloat16):
-        for m in models:
+        for i, m in enumerate(models):
             out = m(b)
-            logp.append(F.log_softmax(out.logits[:, :-1].float(), dim=-1))
+            logp = F.log_softmax(out.logits[:, :-1].float(), dim=-1)
+            true.append(logp.gather(-1, target).squeeze(-1))
             states.append(out.hidden_states[:, :-1].float())
-    return torch.stack(logp), states
+            if i in group:
+                mean = logp / len(group) if mean is None else mean + logp / len(group)
+    return torch.stack(true), states, mean
 
 
 def gated(gate, states, logp):
@@ -63,8 +68,8 @@ def train_gate(experts, blocks, device, batch_size=16):
     losses = []
     for b in blocks[torch.randperm(len(blocks))].split(batch_size):
         b = b.to(device)
-        logp, states = read(experts, b, device)
-        loss = -gated(gate, states, logp.gather(-1, b[:, 1:, None].expand(len(experts), -1, -1, -1)).squeeze(-1)).mean()
+        true, states, _ = read(experts, b, device)
+        loss = -gated(gate, states, true).mean()
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -81,11 +86,9 @@ def expert_scores(models, group, blocks, device, gate=None, batch_size=16):
     single, geometric, learned = [], [], []
     for b in blocks.split(batch_size):
         b = b.to(device)
-        target = b[:, 1:].unsqueeze(-1)
-        logp, states = read(models, b, device)
-        true = logp.gather(-1, target.expand(len(models), -1, -1, -1)).squeeze(-1)
+        true, states, mean = read(models, b, device, group)
         single.append(true.cpu())
-        geometric.append(F.log_softmax(logp[group].mean(0), dim=-1).gather(-1, target).squeeze(-1).cpu())
+        geometric.append(F.log_softmax(mean, dim=-1).gather(-1, b[:, 1:, None]).squeeze(-1).cpu())
         if gate is not None:
             learned.append(gated(gate, [states[g] for g in group], true[group]).cpu())
     return torch.cat(single, dim=1), torch.cat(geometric), torch.cat(learned) if learned else None

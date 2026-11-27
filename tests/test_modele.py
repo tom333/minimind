@@ -306,8 +306,7 @@ def test_combineur_appris():
     blocks = (torch.randint(0, vocab, (1100, 1)) + torch.arange(12)) % vocab
     gate = train_gate(experts, blocks[:1000], "cpu", batch_size=4)
     test = blocks[1000:]
-    logp, states = read(experts, test, "cpu")
-    true = logp.gather(-1, test[:, 1:, None].expand(2, -1, -1, -1)).squeeze(-1)
+    true, states, _ = read(experts, test, "cpu")
     with torch.no_grad():
         learned = gated(gate, states, true)
     assert learned.mean() > combine(true)["moyenne"].mean() + 0.3
