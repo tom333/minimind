@@ -1,7 +1,7 @@
 # MiniMind FR/EN — entraîner et étudier un petit modèle de langue sur une seule carte graphique
 
 Un modèle de langue bilingue français / anglais de **71 millions de paramètres**, entraîné depuis zéro sur
-une RTX 3060 (12 Go), et surtout le **journal d'expériences** qui l'accompagne : vingt-deux études rédigées,
+une RTX 3060 (12 Go), et surtout le **journal d'expériences** qui l'accompagne : trente et une études rédigées,
 menées avec le même protocole, bruit de mesure compris, résultats négatifs compris.
 
 Le code de départ est celui de [MiniMind](https://github.com/jingyaogong/minimind) (Apache 2.0), un projet
@@ -18,9 +18,11 @@ SkyPilot pour les GPU loués, Kaggle et Colab pour les GPU gratuits, tests et in
 | Que vaut le modèle bilingue ? | 1,02 milliard de tokens, 7 h 54 d'entraînement. En français, il prédit mieux que SmolLM2-360M, cinq fois plus gros (tableau ci-dessous). |
 | Peut-on en faire un assistant ? | Oui pour la forme : français fluide, format de conversation acquis. Non pour le fond : répétitions, pas de raisonnement à plusieurs étapes. |
 | Poids à trois valeurs (−1, 0, +1) ? | À taille égale : +0,10 de loss après réglage (taux d'apprentissage ×2). Agrandi à 104M paramètres, le ternaire comble la moitié de l'écart pour un modèle trois fois plus léger que le 16 bits. Les techniques de compression publiées (échelles par groupe, rotation de Hadamard) n'aident pas depuis zéro. |
-| Peut-on accélérer l'entraînement ? | Pas gratuitement sur cette carte : les réglages système ne rapportent rien, et à temps de calcul égal aucune variante ne bat le modèle d'origine. Le routage des tokens (Mixture-of-Depths) accélère de 33 % pour un peu de loss ; un défaut de compilation qui lui coûtait 15 minutes au démarrage a été trouvé et contourné. |
+| Peut-on accélérer l'entraînement ? | Oui, en calculant en entiers 8 bits sur les cœurs tensoriels : **−20 % de temps** sur le 71M et −23 % sur le 150M, à loss égale, avec trois noyaux Triton dédiés. En 4 bits ou en ternaire 4 bits, la loss se dégrade de 0,22 à 0,27. Les réglages système et les variantes d'architecture ne rapportent rien à temps égal ; le routage des tokens (Mixture-of-Depths) accélère de 33 % pour un peu de loss. |
 | Et à 150M paramètres ? | Sur un budget court, le 150M fait déjà mieux que le 71M (−0,087 de loss) ; il demanderait 14 à 20 h par milliard de tokens sur la RTX 3060, d'où l'usage de GPU externes. |
 | Les GPU gratuits sont-ils utilisables ? | Oui en fp16 : même loss qu'en bf16 à 0,001 près. Une T4 va à 58 % de la RTX 3060 ; les deux T4 de Kaggle, en entraînement distribué, s'en approchent. |
+| Combien de poids, combien de tokens ? | Une loi à trois termes, ajustée sur sept essais partis de zéro, les retrouve à 0,004 près : loss = 2,40 + 0,485 × (poids / 71M)^−0,28 + 0,578 × (tokens / 50M)^−0,64. Le terme des tokens est le même de 21M à 150M paramètres. À 4 h sur cette carte, l'optimum est plat entre 100M et 150M. |
+| Peut-on apprendre sur un petit modèle, puis l'agrandir ? | Non, tel que testé : un modèle agrandi sans changer ce qu'il calcule ne récupère que 25 % (tôt) et 10 % (tard) de ce qu'un grand modèle aurait appris. |
 | Faut-il partir de zéro ? | Non, si un modèle de même architecture existe : un 150M taillé dans Qwen3-0.6B (vocabulaire réduit, 8 blocs sur 28) dépasse notre 71M de 8 h après 2 h d'entraînement, soit environ 4 fois moins de temps à qualité égale. |
 | Que vaut un simple comptage du corpus ? | Seul, le niveau de 9 minutes d'entraînement. En complément d'un modèle, −0,045 bit/octet pour quelques minutes de processeur : plus qu'un doublement du modèle. |
 | Un petit modèle peut-il raisonner ? | En partie. Taillé à 16 blocs dans Qwen3-0.6B (276M), avec un contexte de 1 024 tokens et des problèmes résolus dans ses données, il résout 24,8 % des problèmes de calcul d'école (SmolLM2-360M : 4,8 %). Mais seulement en anglais (2 % en français), et la compréhension d'un texte reste au niveau du hasard. |
@@ -130,7 +132,8 @@ flowchart LR
 
 **Recette d'entraînement** : Muon (0,01) pour les matrices des blocs, AdamW (7e-4) pour l'embedding et les
 normes, warmup 2 %, décroissance en cosinus, weight decay 0,1, lots de 64 séquences de 340 tokens
-assemblées bout à bout (*packing*), précision mixte bf16, `torch.compile`.
+assemblées bout à bout (*packing*), précision mixte bf16, produits de matrices des blocs en entiers 8 bits,
+`torch.compile`.
 
 ## La démarche
 
@@ -147,7 +150,7 @@ Muon, loi d'échelle, architecture, matrices structurées, couche mémoire, comp
 ajustement en conversation, évaluation et raisonnement, corpus, plateforme, ternaire (suite), accélération,
 routage des tokens, modèle de 150M, GPU externes, diffusion et hybride, industrialisation, distillation et
 répétition, tables de n-grammes, héritage, comptage, négatifs revisités, ce que l'héritage transmet,
-raisonnement à 300M.
+raisonnement à 300M, loi poids-tokens et croissance, entraînement en entiers.
 
 ## Les données
 
@@ -181,7 +184,7 @@ python eval_reasoning.py ../out/etude_sft-fr-en-full/sft-fr-en-full-t0_768_best.
        --tokenizer_path ../dataset/fr_en/tokenizer_fr65_16k --langs fr,en
 cd ..
 
-uv run pytest -q tests                          # 10 tests : un pas, reprise exacte, mode distribué, variantes…
+uv run pytest -q tests                          # 23 tests : un pas, reprise exacte, mode distribué, variantes…
 sky launch -c mm sky/entrainement.yaml --infra kubernetes     # même entraînement via SkyPilot
 scripts/kaggle.sh lancer train NOM "options"    # sur les GPU gratuits de Kaggle (reprise automatique)
 python scripts/enregistrer_modele.py --nom minimind-fr-en-base --poids … --run …   # registre de modèles
