@@ -310,3 +310,13 @@ def test_combineur_appris():
     with torch.no_grad():
         learned = gated(gate, states, true)
     assert learned.mean() > combine(true)["moyenne"].mean() + 0.3
+
+
+def test_fusion_des_poids(tmp_path):
+    """Fusion (trainer/eval_experts.py) : « a.pth+b.pth » charge la moyenne des poids, en float32."""
+    from trainer.eval_experts import load_weights
+
+    torch.save({"w": torch.tensor([1.0, 3.0])}, tmp_path / "a.pth")
+    torch.save({"w": torch.tensor([3.0, 5.0], dtype=torch.float16)}, tmp_path / "b.pth")
+    assert torch.equal(load_weights(f"{tmp_path}/a.pth+{tmp_path}/b.pth")["w"], torch.tensor([2.0, 4.0]))
+    assert torch.equal(load_weights(f"{tmp_path}/a.pth")["w"], torch.tensor([1.0, 3.0]))

@@ -14,6 +14,9 @@ ou source ; option --part de train_pretrain.py). Sur les cinq jeux de test, en b
 Les quatre dernières sont une collaboration : tous les experts lisent le texte, donc le coût par token est multiplié
 par leur nombre.
 
+Une fusion se mesure comme un modèle seul : « a.pth+b.pth » = moyenne des poids de plusieurs modèles de même forme
+(un seul modèle lu par token).
+
 Usage : cd trainer && python eval_experts.py temoin=a.pth fr=b.pth en=c.pth --experts fr,en
         (poids.pth@fiche.json pour une forme autre que le 71M ; fiche = {"tokenizer": …, "config": {…}})
 """
@@ -32,6 +35,12 @@ import torch.nn.functional as F
 from torch import nn
 
 from trainer.eval_cross import DATA_DIR, SEQ, TEST_DIR
+
+
+def load_weights(path):
+    """Poids d'un modèle, en float32 ; « a.pth+b.pth » : moyenne des poids de plusieurs modèles de même forme."""
+    parts = [torch.load(p, map_location="cpu") for p in path.split("+")]
+    return {k: sum(sd[k].float() for sd in parts) / len(parts) for k in parts[0]}
 
 
 @torch.no_grad()
@@ -151,9 +160,7 @@ if __name__ == "__main__":
         model = MiniMindForCausalLM(
             MiniMindConfig(vocab_size=len(tok), **meta.get("config", {}))
         )
-        model.load_state_dict(
-            {k: v.float() for k, v in torch.load(path, map_location="cpu").items()}
-        )
+        model.load_state_dict(load_weights(path))
         names.append(name)
         models.append(model.to(args.device).eval())
     group = [names.index(n) for n in args.experts.split(",")]
