@@ -1,0 +1,32 @@
+# Entraînement int8 avec les noyaux Triton (model/int8_triton.py) : durée et qualité réelles, en conditions
+# d'entraînement (évaluations comprises), face au bf16 aux mêmes réglages. Les trois produits de chaque couche des
+# blocs passent en int8 ; embedding et sortie restent en bf16.
+# Banc de débit (pas isolé) : 71M +16 %, 150M +22 %.
+# Repères (50M tokens, même graine, plus bas = mieux, bruit 0,012) :
+#   - 71M : bf16 3,462 en 28,1 min ; int8 avec l'ancien code 3,464 en 27,7 min ;
+#   - 150M (lot 32 × 2) : bf16 3,375 en 60,5 min (étude grand_150m.yaml).
+name: int8-triton
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  max_tokens: 50000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  int8: all
+space:
+  variante:
+    71m: {}
+    150m: {hidden_size: 1024, num_hidden_layers: 10, batch_size: 32, accumulation_steps: 2}
