@@ -11,7 +11,7 @@ KAGGLE="uv run --quiet kaggle"
 USER_K=$($KAGGLE config view | sed -n 's/^- username: //p')
 CORPUS=${MINIMIND_KAGGLE_CORPUS:-pretrain_fr65}
 # un jeu de données Kaggle par corpus : le script distant prend le premier cache de tokens qu'il trouve
-DATASET="$USER_K/minimind-fr-en$([ "$CORPUS" = pretrain_fr65 ] || echo "-${CORPUS#pretrain_fr65}")"; KERNEL="$USER_K/${MINIMIND_KAGGLE_KERNEL:-minimind-gpu}"; BUILD=$PWD/out/kaggle_build   # sur le même disque que le corpus : liens physiques, pas de copie
+DATASET="$USER_K/minimind-fr-en$([ "$CORPUS" = pretrain_fr65 ] || printf '%s' "-${CORPUS#pretrain_fr65}")"; KERNEL="$USER_K/${MINIMIND_KAGGLE_KERNEL:-minimind-gpu}"; BUILD=$PWD/out/kaggle_build   # sur le même disque que le corpus : liens physiques, pas de copie
 
 case "${1:-}" in
   donnees)
