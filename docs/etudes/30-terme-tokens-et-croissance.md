@@ -28,6 +28,9 @@ Loi des essais partis de zéro (N = paramètres, D = tokens lus), écart maximal
 | 71M | 3,462 | 3,120 | −0,342 | 96 min |
 | 150M | 3,375 | 3,028 | −0,347 | 196 min |
 
+Vérification hors ajustement (27/11) : 150M entraîné en int8 (fiche 31) sur 270M tokens, 3 h 33. La loi donnait
+2,99 ; mesuré : **2,983**.
+
 Au même nombre de tokens, l'avance du 150M sur le 71M vaut −0,076 après 250 mises à jour (5M tokens), −0,062 à 22M
 tokens et −0,092 à 196M : les courbes sont parallèles dès le début.
 
@@ -66,7 +69,8 @@ Au pas 250, la loss remonte de 0,13 (tôt, taux réduit) et de 0,22 (tard, témo
 - **Notre run de 8 h n'avait pas fini sa descente** : le témoin gagne 0,026 en 50M tokens à taux plus bas, là où la loi
   prévoit 0,003.
 - **Correction d'une estimation antérieure** : avec les débits réels (évaluations comprises), le meilleur modèle de
-  4 h finit vers 3,00, pas 2,97 ; l'optimum est plat entre 100M et 150M paramètres.
+  4 h finit vers 3,00, pas 2,97 ; l'optimum est plat entre 100M et 150M paramètres. Avec l'int8, plus rapide, l'essai
+  réel donne 2,983 en 3 h 33 (repère : 2,967 pour le 71M en 7 h 54).
 
 **Limites.** Une graine par essai. Le protocole de croissance a deux défauts : le petit modèle avait fini sa descente du
 taux d'apprentissage avant d'être réchauffé, et les dimensions ajoutées partent de zéro. Les méthodes publiées de

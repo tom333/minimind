@@ -81,7 +81,8 @@ de 71M sert d'étalonnage : méthode, mesures et coûts, avant de passer à 150M
 ## Le modèle
 
 Un transformer décodeur dans le style de Qwen3. Les couleurs indiquent où part le calcul d'un pas
-d'entraînement (mesure par retrait de chaque composant, `trainer/profile_components.py`).
+d'entraînement (mesure par retrait de chaque composant, `trainer/profile_components.py`, recette par défaut :
+produits de matrices des blocs en entiers 8 bits).
 
 ```mermaid
 flowchart TB
@@ -91,14 +92,14 @@ flowchart TB
 
     subgraph BLOC["Bloc × 8 (pré-normalisation, connexions résiduelles)"]
         direction TB
-        N1["RMSNorm"] --> ATT["ATTENTION<br/>8 têtes Q / 4 têtes K-V (GQA)<br/>QK-norm + RoPE<br/>14,2M params (20 %)<br/>27 % du temps · 1,8 Go"]
+        N1["RMSNorm"] --> ATT["ATTENTION<br/>8 têtes Q / 4 têtes K-V (GQA)<br/>QK-norm + RoPE<br/>14,2M params (20 %)<br/>27 % du temps · 1,7 Go"]
         ATT --> N2["RMSNorm"]
-        N2 --> FFN["FFN SwiGLU<br/>768 → 2 432 → 768, 3 matrices<br/>44,8M params (63 %)<br/>59 % du temps · 3,3 Go"]
+        N2 --> FFN["FFN SwiGLU<br/>768 → 2 432 → 768, 3 matrices<br/>44,8M params (63 %)<br/>50 % du temps · 2,7 Go"]
     end
 
     BLOC --> NF["RMSNorm finale"]
-    NF --> OUT["SORTIE : projection 768 → 16 000<br/>+ loss (cross-entropy)<br/>13 % du temps · 1,2 Go"]
-    OUT --> OPT["OPTIMISEUR<br/>Muon (matrices des blocs)<br/>+ AdamW (embedding, normes)<br/>15 % du temps"]
+    NF --> OUT["SORTIE : projection 768 → 16 000<br/>+ loss (cross-entropy)<br/>10 % du temps · 0,7 Go"]
+    OUT --> OPT["OPTIMISEUR<br/>Muon (matrices des blocs)<br/>+ AdamW (embedding, normes)<br/>12 % du temps"]
     OPT -. "mise à jour des poids" .-> BLOC
 
     classDef tresCher fill:#d32f2f,color:#fff,stroke:#7f0000,stroke-width:3px
@@ -112,7 +113,42 @@ flowchart TB
 ```
 
 Les parts ne s'additionnent pas exactement : la compilation fusionne des opérations voisines. Le FFN
-concentre 63 % des paramètres et 59 % du temps, d'où les études qui portent sur lui.
+concentre 63 % des paramètres et 50 % du temps, d'où les études qui portent sur lui.
+
+**Un pas d'entraînement traverse le modèle deux fois, puis corrige les poids.** L'aller calcule la prédiction.
+Le retour remonte l'erreur de la sortie vers l'entrée : dans chaque couche, un produit de matrices transmet
+l'erreur à la couche précédente et un second calcule la correction de chaque poids. Il coûte donc deux allers.
+
+```mermaid
+flowchart LR
+    A["1 · ALLER : prédire<br/>tokens → blocs 1 à 8 → sortie<br/>128 ms (26 %)"]
+    L["Loss : erreur sur<br/>chaque prédiction"]
+    R["2 · RETOUR : remonter l'erreur<br/>blocs 8 à 1, dans chaque couche :<br/>erreur transmise à la couche précédente<br/>+ correction calculée pour chaque poids<br/>272 ms (56 %)"]
+    M["3 · MISE À JOUR<br/>Muon + AdamW appliquent<br/>les corrections<br/>85 ms (18 %)"]
+    A --> L --> R --> M
+    M -. "lot suivant" .-> A
+
+    classDef tresCher fill:#d32f2f,color:#fff,stroke:#7f0000,stroke-width:3px
+    classDef cher fill:#f57c00,color:#fff,stroke:#b34700,stroke-width:2px
+    classDef moyen fill:#fbc02d,color:#000,stroke:#b38600
+    classDef leger fill:#e0e0e0,color:#000,stroke:#9e9e9e
+    class R tresCher
+    class A cher
+    class M moyen
+    class L leger
+```
+
+| Un pas : 64 séquences de 340 tokens (71M), 32 (150M) | 71M int8 | 71M bf16 | 150M int8 | 150M bf16 |
+|---|---|---|---|---|
+| Aller | 128 ms | 172 ms | 115 ms | 174 ms |
+| Retour | 272 ms | 353 ms | 259 ms | 349 ms |
+| Mise à jour | 85 ms | 89 ms | 202 ms | 202 ms |
+| Retour ÷ aller | 2,1 | 2,1 | 2,3 | 2,0 |
+| Débit, en tokens par seconde (plus haut = mieux) | 45 600 | 35 500 | 19 100 | 15 100 |
+
+C'est la contrainte de fond du projet : un entraînement dure à peu près poids × tokens × 3 ÷ débit de la carte.
+La mise à jour ne dépend pas de la taille du lot : sur le 150M, que la mémoire limite à 32 séquences, elle pèse
+un tiers du pas, et encore un cinquième quand la recette cumule deux lots par mise à jour.
 
 **Variantes disponibles**, chacune derrière une option de `train_pretrain.py` et mesurée dans une étude :
 

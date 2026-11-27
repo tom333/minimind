@@ -60,6 +60,16 @@ Suite (après-midi du 27/11), int8 par défaut :
 | Muon à 4 itérations de Newton-Schulz au lieu de 5 | 22,9 min, loss 3,459 : aucun gain de temps mesurable | 5 itérations : 22,5 min, 3,463 |
 | Muon à 3 itérations | 23,0 min, loss 3,479 (+0,016, au-dessus du bruit) | idem |
 | Pas complet au banc, même séance : 71M / 150M / ~320M (24 × 1 024, lot 16) | +19 % / +20 % / **+28 %** de débit | bf16 |
+| Essai de 4 h : 150M, 270M tokens (26 % du corpus) | **3 h 33, loss 2,983** ; 1,050 bit par octet en moyenne sur les cinq jeux de test | 150M bf16, 200M tokens : 3 h 16, 3,028, 1,075 ; 71M bf16, 1 Md de tokens : 7 h 54, 2,967, 1,041 |
+
+Phases d'un pas, chronométrées une à une (`trainer/profile_components.py`, soir du 27/11) :
+
+| Modèle, lot | Aller | Retour | Mise à jour | Pas complet | Débit |
+|---|---|---|---|---|---|
+| 71M, 64 séquences, int8 | 128 ms | 272 ms | 85 ms | 477 ms | 45 600 tokens/s |
+| 71M, 64 séquences, bf16 | 172 ms | 353 ms | 89 ms | 612 ms | 35 500 tokens/s |
+| 150M, 32 séquences, int8 | 115 ms | 259 ms | 202 ms | 570 ms | 19 100 tokens/s |
+| 150M, 32 séquences, bf16 | 174 ms | 349 ms | 202 ms | 720 ms | 15 100 tokens/s |
 
 ## Conclusion
 
@@ -78,6 +88,11 @@ Suite (après-midi du 27/11), int8 par défaut :
   par programme d'arrondi (plus lent) ; couche de sortie en int8 (−8 %) ; Muon à 4 ou 3 itérations (aucun gain de temps
   mesurable, 3 itérations dégradent la loss). Confier l'arrondi par ligne au compilateur : −1 %, gardé.
 - **Le gain grandit avec la taille** : +19 % de débit au banc pour le 71M, +20 % pour le 150M, +28 % pour un ~320M.
+- **L'int8 accélère l'aller et le retour, pas la mise à jour** : −26 % et −23 % sur le 71M, −34 % et −26 % sur le
+  150M. La mise à jour (Muon) ne dépend pas du lot : elle pèse 35 % du pas du 150M à 32 séquences, 21 % quand la
+  recette cumule deux lots.
+- **En 3 h 33, le 150M en int8 arrive à 0,016 du 71M de 7 h 54** (2,983 contre 2,967), et bat sur les cinq jeux de
+  test le 150M bf16 de 3 h 16, qui n'avait lu que 200M tokens.
 
 **Limites.** Une graine par variante ; 50M tokens. Les publications qui annoncent un 4 bits sans perte (NVFP4,
 Quartet) utilisent des échelles par blocs de 16 à 32 valeurs, appliquées par le matériel des cartes Blackwell, et
