@@ -49,6 +49,7 @@ au même titre que les autres.
 | [29](29-300m-profond-raisonnement.md) | Un 300M profond qui calcule | 24,8 % au calcul d'école (SmolLM2-360M : 4,8 %), mais 2 % en français et compréhension au hasard | gain partiel |
 | [30](30-terme-tokens-et-croissance.md) | Payer le terme tokens sur un petit modèle, puis l'agrandir ? | le terme tokens est le même de 21M à 150M ; agrandir n'en transmet que 25 % (tôt) et 10 % (tard) | négatif |
 | [31](31-entrainement-en-entiers.md) | Entraîner en entiers sur les cœurs tensoriels | int8 sans perte, −20 % de temps à 71M et −23 % à 150M avec des noyaux dédiés (+28 % de débit à ~320M) ; 4 bits et ternaire 4 bits : +0,22 et +0,27 | gain |
+| [32](32-experts-separes.md) | Experts entraînés séparément, routés ou en collaboration | un expert par langue bat le modèle bilingue à calcul égal (−0,034 de loss à 71M, de zéro) ; collaboration peu utile ; poids moyens de deux généralistes −1,7 % de bits par octet à 71M | gain |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 

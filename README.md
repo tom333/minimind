@@ -1,7 +1,7 @@
 # MiniMind FR/EN — entraîner et étudier un petit modèle de langue sur une seule carte graphique
 
 Un modèle de langue bilingue français / anglais de **71 millions de paramètres**, entraîné depuis zéro sur
-une RTX 3060 (12 Go), et surtout le **journal d'expériences** qui l'accompagne : trente et une études rédigées,
+une RTX 3060 (12 Go), et surtout le **journal d'expériences** qui l'accompagne : trente-deux études rédigées,
 menées avec le même protocole, bruit de mesure compris, résultats négatifs compris.
 
 Le code de départ est celui de [MiniMind](https://github.com/jingyaogong/minimind) (Apache 2.0), un projet
@@ -22,6 +22,7 @@ SkyPilot pour les GPU loués, Kaggle et Colab pour les GPU gratuits, tests et in
 | Et à 150M paramètres ? | Sur un budget court, le 150M fait déjà mieux que le 71M (−0,087 de loss) ; il demanderait 14 à 20 h par milliard de tokens sur la RTX 3060, d'où l'usage de GPU externes. |
 | Les GPU gratuits sont-ils utilisables ? | Oui en fp16 : même loss qu'en bf16 à 0,001 près. Une T4 va à 58 % de la RTX 3060 ; les deux T4 de Kaggle, en entraînement distribué, s'en approchent. |
 | Combien de poids, combien de tokens ? | Une loi à trois termes, ajustée sur sept essais partis de zéro, les retrouve à 0,004 près : loss = 2,40 + 0,485 × (poids / 71M)^−0,28 + 0,578 × (tokens / 50M)^−0,64. Le terme des tokens est le même de 21M à 150M paramètres. À 4 h sur cette carte, l'optimum est plat entre 100M et 150M. |
+| Un modèle par langue ? | Oui : deux experts entraînés séparément, un par langue, choisis d'après le début du texte, battent le modèle bilingue à calcul égal (−0,034 de loss à 71M, partis de zéro, 200M tokens), soit l'effet de 30 % de poids en plus. Les faire collaborer rapporte peu ; moyenner les poids de deux généralistes donne −1,7 % de bits par octet. |
 | Peut-on apprendre sur un petit modèle, puis l'agrandir ? | Non, tel que testé : un modèle agrandi sans changer ce qu'il calcule ne récupère que 25 % (tôt) et 10 % (tard) de ce qu'un grand modèle aurait appris. |
 | Faut-il partir de zéro ? | Non, si un modèle de même architecture existe : un 150M taillé dans Qwen3-0.6B (vocabulaire réduit, 8 blocs sur 28) dépasse notre 71M de 8 h après 2 h d'entraînement, soit environ 4 fois moins de temps à qualité égale. |
 | Que vaut un simple comptage du corpus ? | Seul, le niveau de 9 minutes d'entraînement. En complément d'un modèle, −0,045 bit/octet pour quelques minutes de processeur : plus qu'un doublement du modèle. |
