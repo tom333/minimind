@@ -87,24 +87,25 @@ def _scaled_mm_kernel(
     )
 
 
-# Arrondis : réglages (lignes par programme, tuiles, fils) choisis par Triton à la première exécution, par forme.
-@triton.autotune(configs=[triton.Config({}, num_warps=w) for w in (4, 8, 16)], key=["C", "ROWS"])
+# Arrondis : tailles de tuiles et nombre de fils choisis par Triton à la première exécution, pour chaque forme.
+# Arrondi par ligne : une ligne par programme (le plus rapide mesuré sur le 71M : 47 ms par pas contre 62 à plusieurs).
+@triton.autotune(configs=[triton.Config({}, num_warps=w) for w in (4, 8, 16)], key=["C"])
 @triton.jit
-def _quant_rows_kernel(x_ptr, q_ptr, s_ptr, seed_ptr, R, C, stride, QMAX: tl.constexpr, STOCHASTIC: tl.constexpr,
-                       BLOCK_C: tl.constexpr, ROWS: tl.constexpr):
-    rows = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
+def _quant_rows_kernel(x_ptr, q_ptr, s_ptr, seed_ptr, C, stride, QMAX: tl.constexpr, STOCHASTIC: tl.constexpr,
+                       BLOCK_C: tl.constexpr):
+    r = tl.program_id(0)
     cols = tl.arange(0, BLOCK_C)
-    mask = (rows[:, None] < R) & (cols[None, :] < C)
-    x = tl.load(x_ptr + rows[:, None] * stride + cols[None, :], mask=mask, other=0.0).to(tl.float32)
-    s = tl.maximum(tl.max(tl.abs(x), axis=1), 1e-12) / QMAX
-    y = x / s[:, None]
+    mask = cols < C
+    x = tl.load(x_ptr + r * stride + cols, mask=mask, other=0.0).to(tl.float32)
+    s = tl.maximum(tl.max(tl.abs(x), axis=0), 1e-12) / QMAX
+    y = x / s
     if STOCHASTIC:  # arrondi au hasard, sans biais : vers le haut avec une probabilité égale à la partie décimale
-        y = tl.floor(y + tl.rand(tl.load(seed_ptr), rows[:, None] * C + cols[None, :]))
+        y = tl.floor(y + tl.rand(tl.load(seed_ptr), r * C + cols))
     else:
         y = tl.floor(y + 0.5)
     y = tl.minimum(tl.maximum(y, -QMAX), QMAX)
-    tl.store(q_ptr + rows[:, None] * C + cols[None, :], y.to(tl.int8), mask=mask)
-    tl.store(s_ptr + rows, s, mask=rows < R)
+    tl.store(q_ptr + r * C + cols, y.to(tl.int8), mask=mask)
+    tl.store(s_ptr + r, s)
 
 
 @triton.autotune(configs=[triton.Config(dict(BLOCK_R=r, BLOCK_C=c), num_warps=w)
@@ -152,10 +153,8 @@ def quant_rows(x: Tensor, qmax: int, stochastic: bool) -> tuple[Tensor, Tensor]:
     R, C = x.shape
     q = torch.empty(R, C, device=x.device, dtype=torch.int8)
     s = torch.empty(R, device=x.device, dtype=torch.float32)
-    block_c = triton.next_power_of_2(C)
-    rows = max(2, min(8, 8192 // block_c))  # lignes par programme : ~8 000 valeurs par programme
-    _quant_rows_kernel[(triton.cdiv(R, rows),)](x, q, s, _seed(x.device), R, C, x.stride(0), QMAX=qmax,
-                                                 STOCHASTIC=stochastic, BLOCK_C=block_c, ROWS=rows)
+    _quant_rows_kernel[(R,)](x, q, s, _seed(x.device), C, x.stride(0), QMAX=qmax, STOCHASTIC=stochastic,
+                             BLOCK_C=triton.next_power_of_2(C))
     return q, s
 
 

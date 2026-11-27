@@ -134,18 +134,6 @@ class TernaryIntLinear(TernaryLinear):
         )
 
 
-def fused_projections(x, layers):
-    """Projections d'une même entrée (q, k, v de l'attention ; porte et montée du FFN). En entiers : un seul produit
-    sur les poids mis bout à bout, donc une seule mise sur 8 bits de l'entrée et un produit plus large ; même sortie que
-    couche par couche (échelles par ligne). Sinon : couche par couche, calcul d'origine."""
-    if not all(type(m) is Int8Linear for m in layers):
-        return tuple(m(x) for m in layers)
-    first = layers[0]
-    w = torch.cat([m.weight for m in layers])
-    y = _Linear.apply(x, w, first.int_mode, first.int_qmax, first.int_rotate, None)
-    return y.split([m.out_features for m in layers], dim=-1)
-
-
 def convert_to_int8(
     module: nn.Module, mode: str, bits: int = 8, hadamard: bool = False
 ):

@@ -279,10 +279,6 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         # token sont liés) → économise 4.9M params (8% du modèle)
         if self.config.tie_word_embeddings:
             self.model.embed_tokens.weight = self.lm_head.weight
-        if getattr(self.config, "int8", "") and getattr(self.config, "int8_head", False):
-            # couche de sortie aussi en entiers (16 000 × largeur : ~12 % du calcul du 71M) ; l'embedding lié lit le
-            # même poids, sans changement
-            convert_to_int8(nn.ModuleList([self.lm_head]), self.config.int8, bits=getattr(self.config, "int_bits", 8))
         self.post_init()
 
     def forward(

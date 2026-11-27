@@ -7,7 +7,6 @@ import torch.nn.functional as F
 from torch import nn
 
 from .config import MiniMindConfig
-from .int8 import fused_projections
 from .norm import RMSNorm
 from .rope import apply_rotary_pos_emb
 
@@ -103,8 +102,11 @@ class Attention(nn.Module):
     ):
         # Shapes indiquées pour batch=1, seq_len=10
         bsz, seq_len, _ = x.shape  # x : [1, 10, 768]
-        # [1,10,768] [1,10,384] [1,10,384] ; en int8, un seul produit pour les trois (model/int8.py)
-        xq, xk, xv = fused_projections(x, (self.q_proj, self.k_proj, self.v_proj))
+        xq, xk, xv = (
+            self.q_proj(x),
+            self.k_proj(x),
+            self.v_proj(x),
+        )  # [1,10,768] [1,10,384] [1,10,384]
         xq = xq.view(bsz, seq_len, self.n_local_heads, self.head_dim)  # [1, 10, 8, 96]
         xk = xk.view(
             bsz, seq_len, self.n_local_kv_heads, self.head_dim

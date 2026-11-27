@@ -262,19 +262,3 @@ def test_noyaux_triton_int8_identiques_au_calcul_pytorch():
     ref = (a.double() @ b.double().t()) * sa.double()[:, None] * sb.double()[None, :]
     assert ((scaled_mm(a, b, sa, sb, torch.float32).double() - ref).abs().max() / ref.abs().max()) < 1e-6
 
-
-def test_projections_regroupees_en_int8_meme_sortie():
-    """En int8, q/k/v (et porte/montée du FFN) passent par un seul produit (model/int8.py, fused_projections) : même
-    sortie que couche par couche, et les gradients arrivent à chaque matrice."""
-    from model.int8 import Int8Linear, fused_projections
-
-    torch.manual_seed(0)
-    layers = [torch.nn.Linear(64, n, bias=False) for n in (64, 32, 32)]
-    for m in layers:
-        m.__class__, m.int_mode, m.int_qmax, m.int_rotate = Int8Linear, "all", 127, False
-    x = torch.randn(2, 40, 64)
-    fused = fused_projections(x, layers)
-    for f, m in zip(fused, layers):
-        assert torch.allclose(f.float(), m(x).float(), atol=1e-2, rtol=1e-2)
-    sum(f.float().sum() for f in fused).backward()
-    assert all(m.weight.grad is not None and m.weight.grad.abs().sum() > 0 for m in layers)

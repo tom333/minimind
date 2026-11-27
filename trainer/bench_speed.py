@@ -59,8 +59,6 @@ VARIANTS = {
     "int8-all (math)": dict(arch=dict(int8="all")),
     "int4-all (math)": dict(arch=dict(int8="all", int_bits=4)),  # valeurs 4 bits dans le produit int8 : coût du calcul simulé
     "int4-hadamard (math)": dict(arch=dict(int8="all", int_bits=4, int_hadamard=True)),
-    "int8-all+sortie (math)": dict(arch=dict(int8="all", int8_head=True)),
-    "150M int8-all+sortie (math)": dict(arch=dict(hidden_size=1024, num_hidden_layers=10, int8="all", int8_head=True), batch=32),
     "150M int8-all (math)": dict(arch=dict(hidden_size=1024, num_hidden_layers=10, int8="all"), batch=32),
     "lot-128 (math)": dict(
         batch=128

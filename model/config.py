@@ -101,7 +101,6 @@ class MiniMindConfig(PretrainedConfig):
         # Produits de matrices des blocs en entiers 8 bits (cf. int8.Int8Linear) : "" = bf16 (origine),
         # "fwd" = sortie seule, "fwd_dx" = sortie et gradient d'entrée, "all" = les trois produits.
         self.int8 = kwargs.get("int8", "")
-        self.int8_head = kwargs.get("int8_head", False)  # couche de sortie aussi en entiers (avec int8)
         self.int_bits = kwargs.get("int_bits", 8)  # 8, ou 4 (valeurs de −7 à 7 : qualité d'un entraînement en 4 bits)
         self.int_hadamard = kwargs.get("int_hadamard", False)  # rotation de Hadamard avant l'arrondi
         # FFN sans porte (2 matrices au lieu de 3) : down(act(up(x))), avec hidden_act="relu2" (Primer,
