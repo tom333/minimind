@@ -1,0 +1,35 @@
+# Essai de 4 h avec deux experts de zéro, un par langue : la recette de int8_4h.yaml (150M, int8, 270M tokens), mais
+# les 270M tokens sont répartis entre un 150M français (177M tokens) et un 150M anglais (93M tokens), dans la
+# proportion du corpus (65,5 % / 34,5 %). Chaque texte est confié à l'expert de sa langue (fiche 32).
+# Repère, même recette, un seul modèle bilingue : 2,983 en 3 h 33 (FR 2,838, EN 3,247) ; 1,050 bit par octet en
+# moyenne sur les cinq jeux de test. Fiche 32 : deux experts de zéro à 200M tokens gagnent −0,048 (21M) et −0,034 (71M).
+# Prévision (non mesurée) : −0,02 à −0,03, soit ~2,95-2,96 ; 71M de 8 h : 2,967.
+# Bruit : 0,012. Plus bas = mieux.
+name: experts-4h
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 32
+  accumulation_steps: 2
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/experts-4h
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 4000
+  detailed_eval: 1
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 10
+space:
+  variante:
+    fr: {part: fr, max_tokens: 177000000}
+    en: {part: en, max_tokens: 93000000}
