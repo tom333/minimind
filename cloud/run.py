@@ -86,7 +86,7 @@ else:
     argv = list(CONFIG["args"])
     if "--from_dir" in argv and argv[argv.index("--from_dir") + 1] == "auto":  # poids de départ : cherchés dans les entrées
         weight = argv[argv.index("--from_weight") + 1]
-        found = glob.glob(f"{INPUT}/**/{weight}_*.pth", recursive=True)
+        found = glob.glob(f"{INPUT}/**/{weight}_[0-9]*.pth", recursive=True)  # pas les points de reprise (_resume.pth)
         if not found:
             sys.exit(f"Poids de départ {weight}_*.pth introuvables dans {INPUT}")
         argv[argv.index("--from_dir") + 1] = os.path.dirname(found[0])
