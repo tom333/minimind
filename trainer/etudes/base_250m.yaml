@@ -1,0 +1,37 @@
+# Lignée 250M (décision du 28/11 : les résultats et les modèles se font désormais à ~250M ; le 71M ne sert plus qu'à
+# des tests de mécanisme de moins d'une heure). Session 1 de la racine bilingue : 18 blocs × 1 024 (même largeur que
+# notre 150M, plus profond), corpus fr65, int8.
+# Calendrier WSD (taux constant, décroissance linéaire sur les 20 % finaux) : les poids du tronc, juste avant la
+# décroissance (_tronc.pth), servent de départ à la session suivante ; les poids finaux servent aux mesures.
+# Loi poids-tokens (fiche 30) : ~3,07 après une session, plus mauvais que le 150M de 4 h (2,983) ; le 250M le rattrape
+# vers la 5e session. Budget de tokens fixé au lancement d'après le débit mesuré (~4 h de session).
+name: base-250m
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  lr_schedule: wsd
+  decay_ratio: 0.2
+  batch_size: 16
+  accumulation_steps: 4
+  max_tokens: 120000000
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/base-250m
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 8000
+  detailed_eval: 1
+  eval_interval: 4000
+  log_interval: 400
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 18
+space:
+  variante:
+    session-1: {}

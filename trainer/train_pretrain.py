@@ -206,6 +206,10 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
                 best.update(val_loss=val_loss, step=global_step)
                 save_weights(f"{args.save_dir}/{args.save_weight}_{lm_config.hidden_size}_best.pth")
 
+        if args.lr_schedule == 'wsd' and global_step == decay_start and is_main_process():
+            # tronc : l'état juste avant la décroissance finale, d'où repartira la session suivante (règle des 4 h par
+            # session) sans avoir à remonter un taux retombé à zéro
+            save_weights(f"{args.save_dir}/{args.save_weight}_{lm_config.hidden_size}_tronc.pth")
         if args.snapshot_interval and (step % args.snapshot_interval == 0 or last_step) and is_main_process():
             save_weights(f"{args.save_dir}/{args.save_weight}_{lm_config.hidden_size}_pas{global_step}.pth")
 
