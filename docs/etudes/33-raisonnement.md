@@ -34,6 +34,17 @@ Détail du modèle à 8 blocs (bonnes réponses, %) :
 | Français | 40 | 28 | 14 | 0 | 4 | 4 | 2 | 4 |
 | Anglais | 38 | 20 | 20 | 4 | 0 | 4 | 0 | 2 |
 
+Reprise de notre 71M de 8 h (1 Md de tokens, sans problèmes) sur le même corpus avec 15 % de problèmes, recette de
+reprise (fiche 30). Coût cumulé : 8 h + la session.
+
+| Modèle | Session | Problèmes vus | Banc 1-6 | Banc 7-8 | Bits/octet hors Wikipédia | Loss texte |
+|---|---|---|---|---|---|---|
+| 71M de 8 h, départ | — | 0 | 0 % | 0 % | 1,150 | 2,967 |
+| Repris 50M tokens, sans problèmes (fiche 30) | 26 min | 0 | 0 % | 0 % | 1,140 | 2,941 |
+| **Repris 50M tokens, avec problèmes** | 24 min | 7,5M tokens | **25,7 %** (78 % à 1 étape en français) | 0,5 % | 1,146 | 2,962 |
+| Repris 200M tokens, avec problèmes | 89 min | 30M tokens | 22,8 % | 2,5 % | **1,123** | **2,894** |
+| Repère : 71M de zéro, 200M tokens avec problèmes | 82 min | 30M tokens | 14,7 % | 2,0 % | 1,216 | 3,157 |
+
 Ce que le modèle écrit, problème de 3 étapes réussi : « Honoré : 2 × 17 = 34. Isidore : 34 + 7 = 41. Bastien :
 41 − 3 = 38. Réponse : 38 ». Erreur typique : la bonne forme, le bon calcul, mais la relation d'une autre personne
 (« Gideon : 2 × 6 » au lieu de « 6 − 3 »).
@@ -51,12 +62,17 @@ possible avec l'entraînement, à vérifier) ; il est écarté de la colonne « 
   15 % en moyenne de 1 à 6 étapes, presque rien au-delà. Le modèle a appris le format et en partie la procédure ; il
   se trompe surtout en allant chercher la mauvaise relation.
 - **Coût en langue : +0,9 % de bits par octet** (15 % de texte naturel en moins), comme prévu.
+- **La langue d'abord, le raisonnement ensuite** : repris depuis notre modèle de 8 h, le 71M atteint 25,7 % avec quatre
+  fois moins de problèmes que le 71M de zéro (14,7 %). Quatre fois plus de problèmes n'ajoutent rien (22,8 %) : à 71M,
+  le plafond est vers 25 % et les chaînes de plus de 3 étapes restent rares, celles de 7-8 étapes à 0-4 %.
+- **Une session de reprise améliore aussi la langue** : 200M tokens repris (89 min) donnent le meilleur 71M mesuré
+  (1,123 bit par octet hors Wikipédia, contre 1,150 au départ), en plus du raisonnement.
 - **La profondeur à poids égaux n'aide pas ici** (5,7 % contre 14,7 %), au contraire de Physics of LM 2.1 : une
   graine, d'autres réglages (largeur 544, même taux), et une machine différente.
 - **Une boucle avec portes et un nombre de passages tiré au hasard ne sert à rien** : le modèle apprend à éteindre
   les passages en plus. Défaut de conception, corrigé par une boucle sans portes (`--loop_gated 0`), à mesurer.
 
-**En cours.** Reprise de notre 71M de 8 h sur le même corpus (50M et 200M tokens) ; sonde de capacité sur Kaggle (le
+**En cours.** Sonde de capacité sur Kaggle (le
 71M « avec problèmes » repris 4 h sur des problèmes seuls, ~350M tokens) ; boucle sans portes.
 
 **Limites.** Une graine par essai ; 50 problèmes par case ; un seul type de problème (chaînes de quantités), noté sur
