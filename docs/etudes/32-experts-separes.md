@@ -87,6 +87,22 @@ Le meilleur expert d'un bloc (routage idéal) est celui de sa langue dans 99 à 
 c'est l'expert Wikipédia pour Wikipédia (100 % des blocs), l'expert web pour le web courant (97 %) ; les textes
 littéraires de Wikisource, absents des deux sources d'entraînement, se partagent (32 % / 68 %).
 
+Essai de 4 h en parallèle (28/11) : deux experts 150M de zéro, entraînés en même temps sur deux machines, 4 h chacun
+(expert français sur la RTX 3060 en int8, expert anglais sur Kaggle, 2 T4 en fp16 ; recette de la fiche 31). Calcul
+total environ double de celui du bilingue : la comparaison se fait à durée d'horloge égale.
+
+| Modèle | Tokens | Durée | Loss FR | Loss EN | Loss globale | Bits/octet (5 jeux) |
+|---|---|---|---|---|---|---|
+| 150M bilingue de 4 h (fiche 31) | 270M | 3 h 33 | 2,838 | 3,247 | 2,983 | 1,050 |
+| Expert français | 300M | 3 h 50 | 2,743 | — | — | — |
+| Expert anglais | 150M | 4 h 17 (session Kaggle) | — | 3,091 | — | — |
+| **Deux experts, routage causal** | 450M | **4 h d'horloge** | **2,743** | **3,091** | **2,867** | **1,010** |
+| Repère : loi, bilingue 150M à 450M tokens (même calcul) | 450M | ~6 h 30 | — | — | ~2,93 | — |
+| Repère : 71M de 8 h | 1 021M | 7 h 54 | 2,823 | 3,228 | 2,967 | 1,041 |
+
+Par jeu de test, en bits par octet : anglais −4,9 %, web français courant −3,0 %, web français sélectionné −1,6 %,
+Wikipédia −10,5 %, Wikisource −2,3 %. Le combineur appris (deux modèles lus) ne fait qu'à peine mieux (1,006).
+
 ## Conclusion
 
 - **Un expert par langue bat le modèle bilingue à calcul égal**, aux deux tailles : −0,037 (21M) et −0,027 (71M) de
@@ -113,6 +129,10 @@ littéraires de Wikisource, absents des deux sources d'entraînement, se partage
 - **Un niveau de plus (la source à l'intérieur du français) n'apporte rien** en routage (1,160 contre 1,161 à 21M),
   et dégrade le français hors des sources d'entraînement à 71M (Wikisource : 1,270 contre 1,258 pour le témoin) :
   chaque sous-expert n'a vu que la moitié du français.
+- **Deux machines gratuites en parallèle donnent le meilleur modèle parti de zéro du projet en 4 h d'horloge** :
+  2,867 et 1,010 bit par octet (−3,8 % sur le bilingue de 4 h, mieux que le 71M de 8 h). À calcul égal, la loi
+  prévoit ~2,93 pour un bilingue : l'avantage des experts, ~−0,07, dépasse celui mesuré à 71M (−0,034), mais
+  repose sur une extrapolation de la loi.
 - **De zéro, le signe dépend du budget** : à 50M tokens, chaque langue profite de ce que l'autre apprend au modèle,
   et les experts perdent (+0,078 à 21M) ; à 200M, la place libérée l'emporte (−0,048 à 21M, −0,034 à 71M). Aucun
   modèle parent n'est nécessaire au-delà de ce croisement.
@@ -121,8 +141,11 @@ littéraires de Wikisource, absents des deux sources d'entraînement, se partage
 experts ne lisent que 50M tokens. Quatre jeux de test sur cinq sont français. Le combineur est appris sur les
 documents de validation, distincts des jeux de test. Deux experts doublent la mémoire de stockage. La fusion des
 généralistes moyenne deux points séparés par un réchauffement du taux d'apprentissage (fiche 30) ; la moyenne de
-points d'un même calendrier, sans réchauffement, n'est pas mesurée.
+points d'un même calendrier, sans réchauffement, n'est pas mesurée. Dans l'essai de 4 h, les deux experts n'ont ni
+la même machine ni le même format de calcul (int8 contre fp16, tous deux mesurés sans perte, fiches 20 et 31), et
+pas le même nombre de tokens.
 
 **Reproduire.** `python -m corpus.parts` ; `--part fr|en|wikipedia_fr|fineweb2_fr` ; études `experts_21m.yaml`,
-`experts_71m.yaml`, `experts_zero_21m.yaml`, `experts_zero_71m.yaml` ; `trainer/eval_experts.py` (`--gate_data`
+`experts_71m.yaml`, `experts_zero_21m.yaml`, `experts_zero_71m.yaml`, `experts_4h.yaml` (anglais : `scripts/kaggle.sh`,
+cache des seuls tokens anglais) ; `trainer/eval_experts.py` (`--gate_data`
 pour le combineur appris, `nom=a.pth+b.pth` pour une fusion des poids).
