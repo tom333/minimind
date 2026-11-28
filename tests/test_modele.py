@@ -357,3 +357,19 @@ def test_banc_raisonnement():
             assert lines[-2].endswith(f"= {answer}.")
         test_text = " ".join(p for p, _, _ in test_problems(lang, 4, 20))
         assert not any(name in test_text.split() for name in LANGS[lang]["train_names"])
+
+
+def test_filtres_expert_code():
+    """Corpus de l'expert développement : licences permissives et vrai code seulement ; HTML de Stack Exchange → texte."""
+    from corpus.code import held_out, keep
+    from corpus.principes import best_answer, to_text
+
+    code = "def f(x):\n    return x + 1\n" * 20
+    assert keep(code, "mit") and not keep(code, "gpl-3.0")
+    assert not keep("x = 1\n" * 100, "mit")  # ni fonction ni classe
+    assert not keep("# auto-generated\n" + code, "apache-2.0")
+    assert held_out("a/b") == held_out("a/b")
+    html = "<p>Use <code>map</code>:</p><pre><code>xs = list(map(f, ys))\n</code></pre><ul><li>a &amp; b</li></ul>"
+    assert to_text(html) == "Use `map`:\n\n```\nxs = list(map(f, ys))\n```\n- a & b"
+    answers = [{"selected": False, "pm_score": 5, "text": "a"}, {"selected": True, "pm_score": 2, "text": "b"}]
+    assert best_answer(answers)["text"] == "b" and best_answer([{"selected": False, "pm_score": 2, "text": "c"}]) is None

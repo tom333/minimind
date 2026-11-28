@@ -1,0 +1,36 @@
+# Expert « développement » (28/11, règle « 4 h par session ») : notre expert anglais 150M (Kaggle, 150M tokens, loss EN
+# 3,091) poursuit sur du code Python sous licence permissive (corpus/code.py : 1,03 Md de tokens de code + 25 %
+# d'anglais pour garder la langue des explications). Contexte porté à 1 024 tokens (fichiers de code), lot de
+# 10 × 1 024 cumulé deux fois (~20 000 tokens par mise à jour, comme les autres essais). Recette de reprise (fiche 30).
+# Ensuite : ajustement sur les principes de conception (expert_code_sft.yaml).
+# Mesures : bits par octet sur 1 000 fichiers Python de dépôts tenus à part, face au bilingue de 4 h et à l'expert
+# anglais ; bits par octet sur nos cinq jeux de texte (ce que l'expert oublie). Coût cumulé : 4 h 17 + cette session.
+name: expert-code
+sampler: grid
+data_file: code/code_py.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: experts
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 10
+  accumulation_steps: 2
+  max_seq_len: 1024
+  max_tokens: 260000000
+  max_hours: 4.25
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 10
+  from_weight: en4h
+space:
+  variante:
+    code: {}

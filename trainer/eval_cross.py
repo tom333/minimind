@@ -22,7 +22,7 @@ import torch
 import torch.nn.functional as F
 
 DATA_DIR = os.environ.get("MINIMIND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..", "dataset"))
-TEST_DIR = os.path.join(DATA_DIR, "fr_en", "test")
+TEST_DIR = os.environ.get("MINIMIND_TEST_DIR", os.path.join(DATA_DIR, "fr_en", "test"))  # ex. dataset/code/test
 SEQ = 340
 
 
