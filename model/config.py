@@ -92,6 +92,7 @@ class MiniMindConfig(PretrainedConfig):
         # loop_count fois de suite, chaque passage dosé par une porte par token. () = aucune boucle (origine).
         self.loop_layers = tuple(kwargs.get("loop_layers", ()))
         self.loop_count = kwargs.get("loop_count", 1)
+        self.loop_gated = kwargs.get("loop_gated", True)  # False : passages sans porte, impossibles à éteindre
         self.memory_heads = kwargs.get("memory_heads", 2)
         self.memory_query_dim = kwargs.get("memory_query_dim", 256)
         # Poids ternaires (cf. ternary.TernaryLinear) pour les matrices des blocs :

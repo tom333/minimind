@@ -1,0 +1,37 @@
+# Boucle sans porte (28/11) : avec une porte par passage et un nombre de passages tiré au hasard, le modèle a appris à
+# fermer les passages 2 et 3 (prédictions identiques de 1 à 6 passages, fiche 33). Ici chaque passage écrit tout :
+# le modèle ne peut plus les éteindre, et l'on mesure si plus de passages à l'usage font mieux raisonner.
+# Variante en boucle de raisonnement_71m.yaml, relancée seule le 28/11 : à 3 passages, le lot de 64 séquences dépasse les
+# 12 Go de la carte ; lot de 32 cumulé deux fois (même lot effectif de 64 séquences, même calendrier).
+# Raisonnement, étalonnage à 71M (fiche 33) : 15 % de problèmes générés par programme (corpus/raisonnement.py, 1 à 6
+# étapes, français et anglais, solutions détaillées) ajoutés au corpus fr65 → corpus pretrain_fr65r.
+# Même recette que le 71M bilingue de regime.yaml (essai « reference », 200M tokens), qui sert de témoin sans problèmes.
+#   - donnees : la même forme, 8 blocs × 768 ;
+#   - boucle  : blocs 2 à 5 parcourus 1 à 3 fois (tiré au hasard à chaque pas ; 3 à l'évaluation), pour mesurer ensuite
+#               si plus de passages à l'usage font mieux raisonner (trainer/eval_raisonnement.py --passes 1,2,3,4,6).
+# Le modèle profond (16 blocs × 544, mêmes poids) tourne sur Colab avec le même corpus.
+# Mesures : bonnes réponses par nombre d'étapes (1 à 6 vus, 7 et 8 jamais vus), bits par octet sur les cinq jeux de test
+# (coût en langue). Repère témoin : 3,120 de loss, 1,118 bit par octet.
+name: raisonnement-71m-boucle-sans-porte
+sampler: grid
+data_file: fr_en/pretrain_fr65r.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+base:
+  optimizer: muon
+  muon_lr: 0.01
+  learning_rate: 7e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 32
+  accumulation_steps: 2
+  max_tokens: 200000000
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+space:
+  variante:
+    boucle-sans-porte: {loop_layers: "2,5", loop_count: 3, loop_random: 1, loop_gated: 0}

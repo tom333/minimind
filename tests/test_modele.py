@@ -373,3 +373,18 @@ def test_filtres_expert_code():
     assert to_text(html) == "Use `map`:\n\n```\nxs = list(map(f, ys))\n```\n- a & b"
     answers = [{"selected": False, "pm_score": 5, "text": "a"}, {"selected": True, "pm_score": 2, "text": "b"}]
     assert best_answer(answers)["text"] == "b" and best_answer([{"selected": False, "pm_score": 2, "text": "c"}]) is None
+
+
+def test_boucle_sans_porte():
+    """Boucle sans porte : chaque passage en plus change la prédiction (le modèle ne peut pas l'éteindre)."""
+    torch.manual_seed(0)
+    config = MiniMindConfig(vocab_size=64, hidden_size=32, num_hidden_layers=4, num_attention_heads=4,
+                            num_key_value_heads=2, loop_layers=(1, 2), loop_count=2, loop_gated=False)
+    model = MiniMindForCausalLM(config).eval()
+    ids = torch.randint(0, 64, (2, 10))
+    logits = []
+    for passes in (1, 2, 3):
+        model.model.loop_passes = passes
+        logits.append(model(ids).logits)
+    assert not torch.allclose(logits[0], logits[1]) and not torch.allclose(logits[1], logits[2])
+    assert not any("loop_gates" in k for k in model.state_dict())  # aucune porte créée

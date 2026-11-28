@@ -1,0 +1,32 @@
+# Relance du 28/11 : les deux essais de reprise_raisonnement_71m.yaml ont manqué de mémoire, lancés par erreur pendant des
+# mesures sur la même carte. Configuration identique.
+# Raisonnement par reprise (règle « 4 h par session », 28/11) : notre 71M de 8 h (1 Md de tokens bilingues, loss 2,967,
+# 1,041 bit par octet) repart sur le corpus avec 15 % de problèmes générés (pretrain_fr65r), avec la recette de reprise
+# de la fiche 30 (taux réduits). Deux budgets : 50M et 200M tokens.
+# Question : un modèle qui connaît déjà la langue apprend-il le raisonnement plus vite qu'un modèle de zéro ?
+# Repères : 71M de zéro sur le même corpus, 200M tokens (raisonnement_71m.yaml, variante « donnees ») ; reprise sans
+# problèmes, 50M tokens (croissance_150m.yaml, témoin : 2,941, 1,035 bit par octet).
+# Coût cumulé du modèle : 8 h + la session. Bruit : 0,012. Plus bas = mieux (loss), plus haut = mieux (banc).
+name: reprise-raisonnement-71m-b
+sampler: grid
+data_file: fr_en/pretrain_fr65r.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: experts
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 64
+  accumulation_steps: 1
+  packing: 1
+  use_compile: 1
+  save_resume: 0
+  detailed_eval: 1
+  eval_interval: 250
+  log_interval: 50
+  seed: 42
+  from_weight: s71
+space:
+  max_tokens: [50000000, 200000000]
