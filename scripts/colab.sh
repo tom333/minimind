@@ -53,7 +53,7 @@ PY
     colab upload -s $S "$tmp" /content/run.py; rm -f "$tmp"
     # processus détaché : il survit à la fin de la commande, et son journal va dans la sortie
     py "import os, subprocess; os.makedirs('$OUT', exist_ok=True); subprocess.Popen('nohup python /content/run.py > $OUT/run.log 2>&1 &', shell=True); print('lancé : $mode $name')" ;;
-  etat) py "import subprocess; print(subprocess.run('tail -n ${2:-15} $OUT/run.log | cut -c1-220; echo; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; pgrep -f \"run.py|train_pretrain|bench_speed\" >/dev/null && echo EN_COURS || echo TERMINE', shell=True, capture_output=True, text=True).stdout)" ;;
+  etat) py "import subprocess; print(subprocess.run('tail -n ${2:-15} $OUT/run.log | cut -c1-220; echo; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; pgrep -f \"[r]un.py|[t]rain_pretrain|[b]ench_speed\" >/dev/null && echo EN_COURS || echo TERMINE', shell=True, capture_output=True, text=True).stdout)" ;;
   garder) until "$0" etat 3 | tee /dev/stderr | grep -q TERMINE; do sleep 300; done ;;
   sorties)
     mkdir -p out/colab
