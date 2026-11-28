@@ -83,7 +83,15 @@ if CONFIG["mode"] in ("diagnostic", "bench"):
 elif CONFIG["mode"] == "cmd":  # commande libre dans trainer/ avec l'environnement du dépôt (diagnostics)
     sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
 else:
-    args = " ".join(CONFIG["args"])
+    argv = list(CONFIG["args"])
+    if "--from_dir" in argv and argv[argv.index("--from_dir") + 1] == "auto":  # poids de départ : cherchés dans les entrées
+        weight = argv[argv.index("--from_weight") + 1]
+        found = glob.glob(f"{INPUT}/**/{weight}_*.pth", recursive=True)
+        if not found:
+            sys.exit(f"Poids de départ {weight}_*.pth introuvables dans {INPUT}")
+        argv[argv.index("--from_dir") + 1] = os.path.dirname(found[0])
+        print("poids de départ :", found[0], flush=True)
+    args = " ".join(argv)
     try:  # suivi dans MLflow seulement si le serveur est joignable depuis cette machine
         import urllib.request
 
