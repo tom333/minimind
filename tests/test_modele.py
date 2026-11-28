@@ -388,3 +388,26 @@ def test_boucle_sans_porte():
         logits.append(model(ids).logits)
     assert not torch.allclose(logits[0], logits[1]) and not torch.allclose(logits[1], logits[2])
     assert not any("loop_gates" in k for k in model.state_dict())  # aucune porte créée
+
+
+def test_deep_cross_attention():
+    """DeepCrossAttention : au départ, exactement le réseau résiduel d'origine (mêmes poids, mêmes sorties) ; ses poids
+    reçoivent un gradient, changent la sortie quand ils bougent, et le modèle passe sous torch.compile."""
+    torch.manual_seed(0)
+    shape = dict(vocab_size=64, hidden_size=32, num_hidden_layers=5, num_attention_heads=4, num_key_value_heads=2)
+    base = MiniMindForCausalLM(MiniMindConfig(**shape)).eval()
+    dca = MiniMindForCausalLM(MiniMindConfig(**shape, dca_k=2)).eval()
+    missing, unexpected = dca.load_state_dict(base.state_dict(), strict=False)
+    assert not unexpected and all("dca" in k for k in missing)
+    ids = torch.randint(0, 64, (2, 12))
+    assert torch.allclose(dca(ids).logits, base(ids).logits, atol=1e-5)
+    dca.train()
+    dca(ids, labels=ids).loss.backward()
+    grads = [p.grad for n, p in dca.named_parameters() if "dca_" in n]
+    assert grads and all(g is not None for g in grads) and any(g.abs().sum() > 0 for g in grads)
+    with torch.no_grad():
+        dca.model.dca[3][1].dca_b[0].zero_()  # les clés du bloc 3 ne lisent plus l'entrée (une échelle globale s'effacerait à la norme)
+    dca.eval()
+    out = dca(ids).logits
+    assert not torch.allclose(out, base(ids).logits, atol=1e-4)
+    assert torch.allclose(torch.compile(dca, backend="eager")(ids).logits, out, atol=1e-5)

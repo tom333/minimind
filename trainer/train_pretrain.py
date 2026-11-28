@@ -316,6 +316,7 @@ if __name__ == "__main__":
     parser.add_argument("--memory_lr_ratio", default=1.0, type=float, help="Multiplicateur du LR AdamW pour la table et les clés de la mémoire")
     parser.add_argument("--loop_layers", default="", type=str, help="Blocs exécutés en boucle, 'premier,dernier' (ex. '2,5') ; vide = aucune boucle")
     parser.add_argument("--loop_count", default=2, type=int, help="Nombre de passages dans les blocs en boucle")
+    parser.add_argument("--dca_k", default=0, type=int, help="DeepCrossAttention (Heddes et al. 2025) : chaque bloc mêle l'entrée, la somme des couches intermédiaires et les k dernières sorties ; 0 = connexions résiduelles d'origine")
     parser.add_argument("--loop_gated", default=1, type=int, choices=[0, 1], help="Avec --loop_layers : 0 = passages sans porte (le modèle ne peut pas les éteindre)")
     parser.add_argument("--loop_random", default=0, type=int, choices=[0, 1], help="Avec --loop_layers : nombre de passages tiré au hasard de 1 à loop_count à chaque pas d'entraînement (évaluation : loop_count)")
     parser.add_argument("--loop_gate_lr_ratio", default=30.0, type=float, help="Multiplicateur du taux d'apprentissage AdamW des portes de la boucle")
@@ -359,6 +360,7 @@ if __name__ == "__main__":
     if args.int8: arch_overrides.update(int8=args.int8, int_bits=args.int_bits, int_hadamard=bool(args.int_hadamard))
     arch_overrides.update(hidden_act=args.hidden_act, ffn_glu=bool(args.ffn_glu), subln=bool(args.subln), ffn_shared=bool(args.ffn_shared), mod_capacity=args.mod_capacity)
     if args.memory_layers: arch_overrides.update(memory_layers=tuple(int(v) for v in args.memory_layers.split(',')), memory_keys=args.memory_keys)
+    if args.dca_k: arch_overrides.update(dca_k=args.dca_k)
     if args.loop_layers: arch_overrides.update(loop_layers=tuple(int(v) for v in args.loop_layers.split(',')), loop_count=args.loop_count, loop_gated=bool(args.loop_gated))
     if args.grid_layers: arch_overrides.update(grid_layers=tuple(int(v) for v in args.grid_layers.split(',')), grid_count=args.grid_count, grid_features=args.grid_features)
     if args.ngram_orders: arch_overrides.update(ngram_orders=tuple(int(v) for v in args.ngram_orders.split(',')), ngram_rows=args.ngram_rows, ngram_dim=args.ngram_dim)
@@ -459,12 +461,12 @@ if __name__ == "__main__":
     # Muon : matrices des blocs (q/k/v/o, gate/up/down) ; AdamW : embedding (partagé avec lm_head) et normes
     mem_params = [p for n, p in model.named_parameters() if 'mem_' in n]  # table et clés de la mémoire : AdamW, sans decay
     loop_params = [p for n, p in model.named_parameters() if 'loop_gates' in n]  # portes de la boucle : AdamW rapide, sans decay
-    muon_params = [p for n, p in model.named_parameters() if args.optimizer == 'muon' and p.dim() == 2 and 'embed_tokens' not in n and 'mem_' not in n and 'loop_gates' not in n]
+    muon_params = [p for n, p in model.named_parameters() if args.optimizer == 'muon' and p.dim() == 2 and 'embed_tokens' not in n and 'mem_' not in n and 'loop_gates' not in n and 'dca_' not in n]
     # noyaux 3D des matrices structurées (BTT) : Muon appliqué bloc par bloc (trainer/muon.py)
     core_params = [p for p in model.parameters() if args.optimizer == 'muon' and p.dim() == 3]
     muon_ids = {id(p) for p in muon_params + core_params + mem_params + loop_params}
-    decay = [p for p in model.parameters() if p.dim() >= 2 and id(p) not in muon_ids]
-    no_decay = [p for p in model.parameters() if p.dim() < 2 and id(p) not in muon_ids]
+    decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and id(p) not in muon_ids and 'dca_' not in n]
+    no_decay = [p for n, p in model.named_parameters() if (p.dim() < 2 or 'dca_' in n) and id(p) not in muon_ids]  # poids DCA : sans decay
     optimizer = optim.AdamW([{'params': decay, 'weight_decay': args.weight_decay}, {'params': no_decay, 'weight_decay': 0.0}] + ([{'params': mem_params, 'weight_decay': 0.0, 'lr_ratio': args.memory_lr_ratio}] if mem_params else []), lr=args.learning_rate)
     if count_gate is not None: optimizer.add_param_group({'params': list(count_gate.parameters()), 'weight_decay': 0.0, 'lr_ratio': args.count_gate_lr_ratio})
     if loop_params: optimizer.add_param_group({'params': loop_params, 'weight_decay': 0.0, 'lr_ratio': args.loop_gate_lr_ratio})

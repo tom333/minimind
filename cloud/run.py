@@ -36,9 +36,15 @@ sh("nproc; free -g | head -2; df -h /tmp | cat", check=False)
 
 # 2. le code
 os.makedirs(OUT, exist_ok=True)
-sh(f"rm -rf {SRC}; git clone --depth 1 -b {CONFIG['ref']} {CONFIG['repo']} {SRC}")
-os.chdir(SRC)
-sh("git log --oneline -1")
+archives = glob.glob(f"{INPUT}/**/minimind-code.tar.gz", recursive=True)
+if archives:  # code envoyé en archive privée (scripts/kaggle.sh code) : pas besoin de le publier sur GitHub
+    sh(f"rm -rf {SRC}; mkdir -p {SRC} && tar xzf {archives[0]} -C {SRC}")
+    os.chdir(SRC)
+    print("code : archive", archives[0], flush=True)
+else:
+    sh(f"rm -rf {SRC}; git clone --depth 1 -b {CONFIG['ref']} {CONFIG['repo']} {SRC}")
+    os.chdir(SRC)
+    sh("git log --oneline -1")
 
 # 3. l'environnement : celui du dépôt (uv.lock). Si le pilote de la machine est trop ancien pour les
 #    bibliothèques CUDA verrouillées, on réinstalle PyTorch pour une version de CUDA antérieure.
@@ -54,7 +60,7 @@ if not cuda_ok(python):
         sys.exit("Aucune version de PyTorch avec GPU et optimiseur Muon n'a pu être installée : voir le journal.")
 
 # 4. les données (entraînement seulement) : tokens en cache (.npy), étiquettes de langue et tokenizer
-if CONFIG["mode"] == "train":
+if CONFIG["mode"] in ("train", "paralleles"):
     caches = glob.glob(f"{INPUT}/**/*.train_rand2000.npy", recursive=True)
     tokenizers = glob.glob(f"{INPUT}/**/tokenizer.json", recursive=True)
     if not caches or not tokenizers:
@@ -80,6 +86,15 @@ if CONFIG["mode"] in ("diagnostic", "bench"):
     only = "--only base,relu2,mod-25,150M" if CONFIG["mode"] == "diagnostic" else ""
     for dtype in CONFIG.get("dtypes", ["bfloat16", "float16"]):
         sh(f"{env} {python} bench_speed.py --dtype {dtype} {only} 2>&1 | grep -v Warning | tee {OUT}/bench_{dtype}.log", check=False)
+elif CONFIG["mode"] == "paralleles":  # plusieurs entraînements en même temps, une carte chacun
+    procs = []
+    for i, (name, run_args) in enumerate(CONFIG["runs"]):
+        cmd = (f"CUDA_VISIBLE_DEVICES={i} MINIMIND_MLFLOW_URI={CONFIG.get('mlflow_uri', '')} {python} -u train_pretrain.py "
+               f"--data_path {data_path} --tokenizer_path {tokenizer_path} --save_dir {OUT} --save_resume 0 "
+               f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep -v Warning > {OUT}/{name}.log")
+        print(f"\n$ {cmd}", flush=True)
+        procs.append(subprocess.Popen(cmd, shell=True))
+    print("codes de sortie :", [p.wait() for p in procs], flush=True)
 elif CONFIG["mode"] == "cmd":  # commande libre dans trainer/ avec l'environnement du dépôt (diagnostics)
     sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
 else:

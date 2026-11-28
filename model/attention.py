@@ -99,13 +99,15 @@ class Attention(nn.Module):
         use_cache=False,
         attention_mask=None,
         key_mask=None,
+        kv=None,
     ):
         # Shapes indiquées pour batch=1, seq_len=10
         bsz, seq_len, _ = x.shape  # x : [1, 10, 768]
+        k_x, v_x = kv if kv is not None else (x, x)  # DeepCrossAttention : clés et valeurs lues dans d'autres mélanges
         xq, xk, xv = (
             self.q_proj(x),
-            self.k_proj(x),
-            self.v_proj(x),
+            self.k_proj(k_x),
+            self.v_proj(v_x),
         )  # [1,10,768] [1,10,384] [1,10,384]
         xq = xq.view(bsz, seq_len, self.n_local_heads, self.head_dim)  # [1, 10, 8, 96]
         xk = xk.view(

@@ -135,6 +135,37 @@ class MiniMindBlock(nn.Module):
         return hidden_states, present_key_value
 
 
+    def dca_block(self, q_in, k_in, v_in, x_res, position_embeddings, past_key_value=None, use_cache=False,
+                  attention_mask=None):
+        """Bloc DeepCrossAttention : requêtes, clés et valeurs lues dans trois mélanges des couches précédentes ; rend
+        l'apport du bloc (attention + FFN), sans le flux d'entrée, qui figure déjà parmi les couches précédentes."""
+        norm = self.input_layernorm
+        attn, present = self.self_attn(norm(q_in), position_embeddings, past_key_value, use_cache, attention_mask,
+                                       kv=(norm(k_in), norm(v_in)))
+        normed = self.post_attention_layernorm(x_res + attn)
+        update = self.mlp(normed)
+        if self.memory is not None:
+            update = update + self.memory(normed)
+        return attn + update, present
+
+
+class GRN(nn.Module):
+    """Mélange appris des sorties des couches précédentes (DeepCrossAttention, Heddes et al., ICML 2025, GRN-v3) :
+    pour chaque couche de la pile, un poids par dimension (au départ 1) plus un poids qui dépend du token, relu(w·g)
+    (au départ 0). Au départ, c'est la somme du réseau résiduel classique."""
+
+    def __init__(self, dim, size):
+        super().__init__()
+        self.dca_b = nn.Parameter(torch.ones(size, dim))
+        self.dca_w = nn.Parameter(torch.zeros(dim))
+
+    def forward(self, stack):
+        out = 0
+        for i, g in enumerate(stack):
+            out = out + g * (self.dca_b[i] + F.relu(g @ self.dca_w.to(g.dtype)).unsqueeze(-1))
+        return out
+
+
 # -------------------------------------------------------------------------------------
 # MiniMindModel : le "tronc" (embedding → 8 blocs → norme finale), sans tête de prédiction
 # -------------------------------------------------------------------------------------
@@ -167,6 +198,14 @@ class MiniMindModel(nn.Module):
             for k, gate in enumerate(self.loop_gates):
                 nn.init.zeros_(gate.weight)
                 nn.init.constant_(gate.bias, 4.0 if k == 0 else -2.0)
+        # DeepCrossAttention (dca_k > 0) : chaque bloc lit l'entrée, la somme des couches intermédiaires et les dca_k
+        # dernières sorties, mêlées par trois GRN (requêtes, clés, valeurs) ; une GRN finale mêle la pile pour la sortie.
+        self.dca_k = getattr(config, "dca_k", 0)
+        if self.dca_k:
+            size = self.dca_k + 2
+            self.dca = nn.ModuleList([nn.ModuleList([GRN(config.hidden_size, size) for _ in range(3)])
+                                      for _ in range(config.num_hidden_layers)])
+            self.dca_out = GRN(config.hidden_size, size)
         self.dropout = nn.Dropout(config.dropout)
         self.layers = nn.ModuleList(
             [MiniMindBlock(l, config) for l in range(self.num_hidden_layers)]
@@ -231,6 +270,22 @@ class MiniMindModel(nn.Module):
             self.freqs_sin[start_pos : start_pos + seq_length],
         )
         presents = []
+        if self.dca_k:
+            assert not self.loop and all(l.router is None for l in self.layers), "DeepCrossAttention : ni boucle ni routage"
+            x0, middle, lasts = hidden_states, None, []
+            for i, layer in enumerate(self.layers):
+                stack = [x0] + ([middle] if middle is not None else []) + lasts
+                q_in, k_in, v_in = (grn(stack) for grn in self.dca[i])
+                inc, present = layer.dca_block(q_in, k_in, v_in, sum(stack), position_embeddings, past_key_values[i],
+                                               use_cache, attention_mask)
+                presents.append(present)
+                lasts.append(inc)
+                if len(lasts) > self.dca_k:  # la plus ancienne des dernières sorties rejoint la somme intermédiaire
+                    old = lasts.pop(0)
+                    middle = old if middle is None else middle + old
+            hidden_states = self.dca_out([x0] + ([middle] if middle is not None else []) + lasts)
+            aux_loss = hidden_states.new_zeros(1).squeeze()
+            return self.norm(hidden_states), presents, aux_loss
         if self.loop and (use_cache or start_pos):
             raise NotImplementedError("boucle : génération avec cache non gérée")
         i = 0

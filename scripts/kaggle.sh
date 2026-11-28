@@ -5,6 +5,10 @@
 #   scripts/kaggle.sh lancer train NOM "ARGS"     entraînement (ARGS = options de train_pretrain.py) ; relancer la
 #                                                 même commande après une session coupée : le run reprend où il s'était arrêté
 #   scripts/kaggle.sh etat | sorties              état du dernier lancement / téléchargement de out/ dans out/kaggle/
+#   scripts/kaggle.sh code                        envoie le code enregistré (git archive HEAD) dans un jeu privé ; avec
+#                                                 MINIMIND_KAGGLE_CODE=1, `lancer` l'utilise au lieu de cloner GitHub
+#   MINIMIND_KAGGLE_RUNS='[["nom", "ARGS"], …]' scripts/kaggle.sh lancer paralleles NOM
+#                                                 plusieurs entraînements en même temps, une carte chacun
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KAGGLE="uv run --quiet kaggle"
@@ -29,16 +33,22 @@ case "${1:-}" in
     python3 - "$mode" "$name" "$args" <<PY
 import json, sys
 mode, name, args = sys.argv[1:4]
-config = {"mode": mode, "name": name, "args": args.split(), "ref": "experiments", "repo": "https://github.com/tom333/minimind",
+config = {"mode": mode, "name": name, "args": args.split(), "ref": "experiments", "runs": json.loads(__import__("os").environ.get("MINIMIND_KAGGLE_RUNS", "[]")), "repo": "https://github.com/tom333/minimind",
           "gpus": int(__import__("os").environ.get("MINIMIND_KAGGLE_GPUS", "1")), "max_hours": float(__import__("os").environ.get("MINIMIND_KAGGLE_HOURS", "11")), "mlflow_uri": "https://mlflow.tgu.ovh", "input": "/kaggle/input", "out": "/kaggle/working/out"}
 src = open("cloud/run.py").read().replace("__CONFIG__", repr(config))
 open("$BUILD/kernel/run.py", "w").write(src)
 meta = {"id": "$KERNEL", "title": "$(basename $KERNEL)", "code_file": "run.py", "language": "python", "kernel_type": "script",
         "is_private": True, "enable_gpu": True, "enable_internet": True,
-        "dataset_sources": ["$DATASET"], "kernel_sources": ["$KERNEL"] if mode == "train" and "$EXISTE" == "oui" else [], "competition_sources": []}
+        "dataset_sources": ["$DATASET"] + (["$USER_K/minimind-code"] if __import__("os").environ.get("MINIMIND_KAGGLE_CODE") == "1" else []), "kernel_sources": ["$KERNEL"] if mode == "train" and "$EXISTE" == "oui" else [], "competition_sources": []}
 json.dump(meta, open("$BUILD/kernel/kernel-metadata.json", "w"), indent=1)
 PY
     $KAGGLE kernels push -p "$BUILD/kernel" --accelerator "${MINIMIND_KAGGLE_GPU:-NvidiaTeslaT4}" ;;
+  code)
+    mkdir -p "$BUILD/code" && find "$BUILD/code" -mindepth 1 -delete
+    git archive --format=tar.gz -o "$BUILD/code/minimind-code.tar.gz" HEAD
+    printf '{"title": "minimind-code", "id": "%s/minimind-code", "licenses": [{"name": "other"}]}\n' "$USER_K" > "$BUILD/code/dataset-metadata.json"
+    if $KAGGLE datasets status "$USER_K/minimind-code" >/dev/null 2>&1; then $KAGGLE datasets version -p "$BUILD/code" -m "$(git log -1 --format=%h)"
+    else $KAGGLE datasets create -p "$BUILD/code"; fi ;;
   etat) $KAGGLE kernels status "$KERNEL" ;;
   sorties) mkdir -p out/kaggle && $KAGGLE kernels output "$KERNEL" -p out/kaggle && ls -la out/kaggle ;;
   *) sed -n 2,8p "$0" ;;
