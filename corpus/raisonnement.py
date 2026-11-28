@@ -177,10 +177,12 @@ if __name__ == "__main__":
     parser.add_argument("--data", default="dataset/fr_en/pretrain_fr65.jsonl")
     parser.add_argument("--out", default="dataset/fr_en/pretrain_fr65r.jsonl")
     parser.add_argument("--tokenizer", default="dataset/fr_en/tokenizer_fr65_16k")
+    parser.add_argument("--seed", default="train", help="tirage des problèmes (un autre tirage donne d'autres problèmes)")
+    parser.add_argument("--alone", action="store_true", help="problèmes seuls, sans le corpus naturel")
     args = parser.parse_args()
 
     tok = AutoTokenizer.from_pretrained(args.tokenizer)
-    rng = random.Random("train")
+    rng = random.Random(args.seed)
     chunks, total, count = [], 0, 0
     while total < args.tokens:
         lang = "fr" if rng.random() < args.fr_share else "en"
@@ -201,13 +203,13 @@ if __name__ == "__main__":
         total += len(flat)
         count += len(texts)
     reasoning = np.concatenate(chunks)
-    natural = np.load(f"{args.data}.train_rand2000.npy", mmap_mode="r")
+    natural = np.load(f"{args.data}.train_rand2000.npy", mmap_mode="r")[: 0 if args.alone else None]
     np.save(f"{args.out}.train_rand2000.npy", np.concatenate([natural, reasoning]))
     for suffix in ("val_rand2000.npy", "val_rand2000.langs.json"):
         if os.path.exists(f"{args.out}.{suffix}"):
             os.remove(f"{args.out}.{suffix}")
         os.link(f"{args.data}.{suffix}", f"{args.out}.{suffix}")
-    parts = json.load(open(f"{args.data}.parts.json"))
+    parts = {} if args.alone else json.load(open(f"{args.data}.parts.json"))
     parts["raisonnement"] = [len(natural), len(natural) + len(reasoning)]
     json.dump(parts, open(f"{args.out}.parts.json", "w"), indent=1)
     share = len(reasoning) / (len(natural) + len(reasoning))
