@@ -1,0 +1,35 @@
+# Lignée 250M, session 2 (29/11) : reprise des poids finaux de la session 1 (120M tokens, loss 3,155), calendrier
+# cosinus avec la recette de reprise (taux réduits, fiche 30), comme les reprises du 71M qui ont amélioré langue et
+# raisonnement (fiche 33). Le WSD est abandonné pour la lignée : avec 20 % de décroissance il coûte +0,029 à budget fixe
+# (calendrier_wsd.yaml) ; avec 40 % il égale le cosinus, mais 40 % de chaque session ne passeraient pas au tronc.
+# Graine 43 : un autre ordre de lecture que la session 1. Coût cumulé : 2 h 44 + cette session (~4 h).
+name: base-250m-s2
+sampler: grid
+data_file: fr_en/pretrain_fr65.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: etude_base-250m-s1
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  batch_size: 16
+  accumulation_steps: 4
+  max_tokens: 160000000
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/base-250m-s2
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 8000
+  detailed_eval: 1
+  eval_interval: 4000
+  log_interval: 400
+  seed: 43
+  hidden_size: 1024
+  num_hidden_layers: 18
+  from_weight: base-250m-s1-t0
+space:
+  variante:
+    session-2: {}
