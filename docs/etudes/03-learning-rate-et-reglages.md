@@ -40,3 +40,7 @@ contient déjà des stabilisateurs équivalents (normalisation des requêtes et 
 
 **Reproduire.** `trainer/sweep_lr.sh`, `trainer/sweep_optim.sh`, `trainer/sweeps/retouches*.txt` ; options
 `--warmup_ratio`, `--weight_decay`, `--lr_schedule`, `--logit_softcap`, `--zero_init` ; commit `203aff4`.
+
+**Complément du 29/11 (WSD isolé).** 71M, 50M tokens, même graine, int8 : cosinus 3,462 ; WSD à 20 % de
+décroissance linéaire 3,491 (+0,029, plus de deux fois le bruit) ; WSD à 40 % 3,458 (dans le bruit). Le surcoût du WSD
+tient à une décroissance trop courte ; à 40 %, il égale le cosinus (étude `calendrier_wsd.yaml`).

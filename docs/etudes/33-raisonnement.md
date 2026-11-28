@@ -70,10 +70,19 @@ possible avec l'entraînement, à vérifier) ; il est écarté de la colonne « 
 - **La profondeur à poids égaux n'aide pas ici** (5,7 % contre 14,7 %), au contraire de Physics of LM 2.1 : une
   graine, d'autres réglages (largeur 544, même taux), et une machine différente.
 - **Une boucle avec portes et un nombre de passages tiré au hasard ne sert à rien** : le modèle apprend à éteindre
-  les passages en plus. Défaut de conception, corrigé par une boucle sans portes (`--loop_gated 0`), à mesurer.
+  les passages en plus. **Sans portes non plus** (`--loop_gated 0`) : 2,8 à 4,8 % selon le nombre de passages,
+  sans gain au-delà des passages entraînés. À 71M, la boucle n'aide pas le raisonnement.
 
-**En cours.** Sonde de capacité sur Kaggle (le
-71M « avec problèmes » repris 4 h sur des problèmes seuls, ~350M tokens) ; boucle sans portes.
+**Sonde de capacité (Kaggle, 2 T4).** Le 71M « avec problèmes » repris 4 h sur des problèmes seuls (350M tokens,
+douze fois plus) tombe à 5,3 % de 1 à 6 étapes (contre 14,7 % au départ) et oublie la langue (loss 16,4 sur le texte).
+Sa loss d'entraînement ne baisse plus (0,55 → 0,53) : l'essentiel des tokens d'un énoncé (prénoms, nombres) est
+imprévisible. Il écrit des prénoms de l'entraînement à la place de ceux du test (« Hugo : 2 × 17 = 34 » pour un
+problème où Hugo n'existe pas) : avec 40 prénoms par langue et rien d'autre à lire, il a appris la liste au lieu de
+recopier l'énoncé. Sonde non concluante sur la question données contre taille ; défaut du générateur à corriger
+(prénoms en nombre illimité).
+
+**Boucle sans portes** (71M, 200M tokens, mêmes données, loss 3,160) : bonnes réponses de 1 à 6 étapes selon le
+nombre de passages à l'usage, 1 : 2,8 % ; 2 : 4,8 % ; 3 (entraîné) : 4,2 % ; 4 : 3,5 % ; 6 : 3,3 % (±2 points).
 
 **Limites.** Une graine par essai ; 50 problèmes par case ; un seul type de problème (chaînes de quantités), noté sur
 la réponse finale ; problèmes de test de mêmes tournures que l'entraînement.
