@@ -1,0 +1,67 @@
+# 33 — Raisonnement : des problèmes générés par programme, la profondeur, la boucle
+
+**Question.** Un petit modèle partant de zéro, sans enseignant ni parent, peut-il apprendre à enchaîner plusieurs
+étapes de calcul ? Et la profondeur, ou des blocs parcourus plusieurs fois (boucle), l'y aident-ils, y compris sur
+des chaînes plus longues que celles vues à l'entraînement ?
+
+**Principe.**
+- *Données* (`corpus/raisonnement.py`) : problèmes générés par programme, en français et en anglais, avec leur
+  solution détaillée. Des quantités liées entre elles (« Tom a 3 billes de plus que Léa »), énoncées dans le désordre
+  avec une phrase inutile ; la solution calcule les seules quantités nécessaires, une par ligne. 1 à 6 étapes à
+  l'entraînement. Inspiré du jeu iGSM (Physics of Language Models 2.1, Ye et al. 2024).
+- *Banc* (`trainer/eval_raisonnement.py`) : problèmes de 1 à 8 étapes avec des prénoms jamais vus à l'entraînement ;
+  7 et 8 étapes n'existent pas dans les données. Le modèle reçoit l'énoncé suivi de « Solution : » et écrit la suite
+  (décodage glouton) ; seule la réponse finale est notée. 50 problèmes par case (±7 points).
+- *Boucle* : les blocs 2 à 5 du 71M sont parcourus 1 à 3 fois (tirage à chaque pas d'entraînement), pour pouvoir en
+  donner plus à l'usage, sans entraîner plus longtemps (Saunshi et al. 2025 ; Geiping et al. 2025).
+
+**Protocole.** 71M (ou mêmes poids), 200M tokens, recette de la fiche 30. Corpus fr65 + 15 % de problèmes (180M
+tokens, 1,33 million de problèmes). Témoin : le même 71M sur le corpus seul (étude `regime`). Bruit de loss : 0,012.
+
+## Résultats
+
+| Modèle (200M tokens) | Durée | Loss texte | Bits/octet hors Wikipédia | Banc, 1-6 étapes | Banc, 7-8 étapes |
+|---|---|---|---|---|---|
+| Témoin, sans problèmes | 96 min (bf16) | 3,120 | 1,205 | 0 % | 0 % |
+| Avec problèmes, 8 blocs × 768 | 82 min | 3,157 | 1,216 | **14,7 %** | 2,0 % |
+| Avec problèmes, 16 blocs × 544 (mêmes poids, Colab) | ~3 h 50 (T4) | 3,156 | 1,216 | 5,7 % | 1,0 % |
+| Avec problèmes, boucle avec portes, 1 à 6 passages | 118 min | 3,151 | 1,214 | 10,7 % | 1,0 % |
+
+Détail du modèle à 8 blocs (bonnes réponses, %) :
+
+| Étapes | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Français | 40 | 28 | 14 | 0 | 4 | 4 | 2 | 4 |
+| Anglais | 38 | 20 | 20 | 4 | 0 | 4 | 0 | 2 |
+
+Ce que le modèle écrit, problème de 3 étapes réussi : « Honoré : 2 × 17 = 34. Isidore : 34 + 7 = 41. Bastien :
+41 − 3 = 38. Réponse : 38 ». Erreur typique : la bonne forme, le bon calcul, mais la relation d'une autre personne
+(« Gideon : 2 × 6 » au lieu de « 6 − 3 »).
+
+La boucle donne exactement les mêmes réponses de 1 à 6 passages : entre 1 et 6 passages, les prédictions changent de
+moins de 0,0005. Les portes des passages 2 et 3 ont appris à se fermer.
+
+Wikipédia (jeu de test) passe de 0,770 à 0,670-0,685 bit par octet pour les trois modèles avec problèmes, sans
+rapport avec les problèmes : signe d'une sensibilité de ce petit jeu à l'échantillon de Wikipédia lu (recouvrement
+possible avec l'entraînement, à vérifier) ; il est écarté de la colonne « hors Wikipédia ».
+
+## Conclusion (provisoire)
+
+- **Le raisonnement s'apprend, mais peu, avec 30M tokens de problèmes** : de 0 à 40 % sur les problèmes d'une étape,
+  15 % en moyenne de 1 à 6 étapes, presque rien au-delà. Le modèle a appris le format et en partie la procédure ; il
+  se trompe surtout en allant chercher la mauvaise relation.
+- **Coût en langue : +0,9 % de bits par octet** (15 % de texte naturel en moins), comme prévu.
+- **La profondeur à poids égaux n'aide pas ici** (5,7 % contre 14,7 %), au contraire de Physics of LM 2.1 : une
+  graine, d'autres réglages (largeur 544, même taux), et une machine différente.
+- **Une boucle avec portes et un nombre de passages tiré au hasard ne sert à rien** : le modèle apprend à éteindre
+  les passages en plus. Défaut de conception, corrigé par une boucle sans portes (`--loop_gated 0`), à mesurer.
+
+**En cours.** Reprise de notre 71M de 8 h sur le même corpus (50M et 200M tokens) ; sonde de capacité sur Kaggle (le
+71M « avec problèmes » repris 4 h sur des problèmes seuls, ~350M tokens) ; boucle sans portes.
+
+**Limites.** Une graine par essai ; 50 problèmes par case ; un seul type de problème (chaînes de quantités), noté sur
+la réponse finale ; problèmes de test de mêmes tournures que l'entraînement.
+
+**Reproduire.** `python -m corpus.raisonnement` (`--alone --seed sonde` pour la sonde) ; études `raisonnement_71m.yaml`,
+`raisonnement_71m_boucle.yaml`, `raisonnement_71m_boucle_sans_porte.yaml`, `reprise_raisonnement_71m_b.yaml` ;
+`trainer/eval_raisonnement.py` (`--passes` pour la boucle).
