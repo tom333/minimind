@@ -95,12 +95,27 @@ def _relation(rng, b, c, t):
     return rng.choice(choices) if choices else None
 
 
+SYLLABLES = "ba be bo da de do fa fe fo ga go ka ke ko la le li lo ma me mi mo na ne no pa pe po ra re ri ro sa se so ta te to va ve vo za zo lan len lor mar mel nor ril sel tan val ven".split()
+
+
+def invented_names(rng, lang, count):
+    """`count` prénoms inventés distincts (deux ou trois syllabes), jamais pris parmi les prénoms de test."""
+    banned, names = set(LANGS[lang]["test_names"]), []
+    while len(names) < count:
+        name = "".join(rng.choice(SYLLABLES) for _ in range(rng.choice((2, 2, 3)))).capitalize()
+        if name not in banned and name not in names:
+            names.append(name)
+    return names
+
+
 def make_problem(rng, steps, lang, split="train"):
     """Un problème à `steps` étapes : (énoncé avec la question, solution détaillée, réponse)."""
     t = LANGS[lang]
     while True:
         o = rng.choice(t["objects"])
-        names = t[f"{split}_names"]
+        # entraînement : prénoms inventés, en nombre illimité (avec 40 prénoms, le modèle apprenait la liste au lieu de
+        # recopier l'énoncé, fiche 33) ; test : prénoms réels jamais vus à l'entraînement
+        names = invented_names(rng, lang, 12) if split == "train" else t["test_names"]
         pool = iter(rng.sample(names, len(names)))  # une personne par quantité
         first = (next(pool), rng.randint(2, 20))
         statements = [rng.choice(t["given"]).format(a=first[0], v=first[1], o=o)]

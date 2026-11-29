@@ -571,3 +571,36 @@ def test_etendre_vocab():
     old_ids = base(" " * 13, add_special_tokens=False).input_ids
     assert len(old_ids) > 1 and torch.allclose(new[extended.convert_tokens_to_ids(" " * 13)], emb[old_ids].mean(0))
     assert torch.equal(out["autre"], torch.ones(1))
+
+
+def test_grpo_tirage_et_perte():
+    """Renforcement (trainer/grpo.py) : le tirage glouton avec cache redonne le décodage glouton sans cache ; un groupe
+    où toutes les traces ont la même récompense n'apprend rien ; un pas de descente sur la perte rend plus probable la
+    trace récompensée et moins probable l'autre."""
+    import torch.nn.functional as F
+
+    from trainer.eval_raisonnement import solve
+    from trainer.grpo import advantages, policy_loss, sample
+
+    torch.manual_seed(0)
+    model = MiniMindForCausalLM(MiniMindConfig(**SMALL)).eval()
+    prompt = torch.randint(0, 6400, (10,)).tolist()
+    assert sample(model, prompt, 2, 6, 0.0, "cpu") == [solve(model, [prompt], 6, "cpu")[0]] * 2
+    assert advantages([1.0, 1.0, 1.0]) is None
+    adv = advantages([1.0, 0.0])
+    assert adv[0] > 0 > adv[1]
+    good, bad = prompt + [5, 6, 7], prompt + [8, 9, 10]
+
+    def logp(seq):
+        with torch.no_grad():
+            logits = model(torch.tensor([seq])).logits[0, :-1]
+        return -F.cross_entropy(logits[len(prompt) - 1 :], torch.tensor(seq[len(prompt) :]), reduction="sum").item()
+
+    before = logp(good), logp(bad)
+    opt = torch.optim.SGD(model.parameters(), lr=0.5)
+    model.train()
+    (policy_loss(model, [good, bad], [len(prompt)] * 2, adv, "cpu") / 6).backward()
+    opt.step()
+    model.eval()
+    after = logp(good), logp(bad)
+    assert after[0] > before[0] and after[1] < before[1]
