@@ -55,6 +55,7 @@ au même titre que les autres.
 | [35](35-fenetre-de-contexte.md) | Ce que coûte la fenêtre de 340 tokens | 85 % des tokens privés d'une partie de leur contexte, rien de lisible au-delà ; 1 024 ou 2 048 tokens : −0,06 à −0,08 sur les textes longs, +0,04 à +0,08 sur les courts | gain sous condition |
 | [36](36-couture-des-experts.md) | Faire communiquer des experts : la couture | experts gelés reliés par des coutures : 2,878 contre 2,914 pour le routage ; les portes trouvent seules le bon expert ; calcul ×3 à l'usage | gain |
 | [37](37-vocabulaire-du-code-et-paquets.md) | Vocabulaire du code, entraînement par paquets | +31 tokens d'espaces : −24 % de tokens et −6,7 % de bits par octet sur le code ; paquets de 4 : rien à temps égal | gain / négatif |
+| [38](38-expert-code.md) | Un expert « code » à partir de notre 250M | 2,19 → 0,56 bit par octet sur du code jamais lu en deux sessions (SmolLM2 360M : 0,45) ; bibliothèques de référence −29 % ; anglais intact, français oublié | gain |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
