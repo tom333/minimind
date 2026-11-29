@@ -14,14 +14,16 @@ cd "$(dirname "$0")/.."
 KAGGLE="uv run --quiet kaggle"
 USER_K=$($KAGGLE config view | sed -n 's/^- username: //p')
 CORPUS=${MINIMIND_KAGGLE_CORPUS:-pretrain_fr65}
+# dossier du corpus et tokenizer (ex. dataset/code et dataset/code/tokenizer_fr65_16k_code pour les experts du code)
+DATA_DIR=${MINIMIND_KAGGLE_DATA_DIR:-dataset/fr_en}; TOKENIZER=${MINIMIND_KAGGLE_TOKENIZER:-dataset/fr_en/tokenizer_fr65_16k}
 # un jeu de données Kaggle par corpus : le script distant prend le premier cache de tokens qu'il trouve
 DATASET="$USER_K/minimind-fr-en$([ "$CORPUS" = pretrain_fr65 ] || printf '%s' "-${CORPUS#pretrain_fr65}")"; KERNEL="$USER_K/${MINIMIND_KAGGLE_KERNEL:-minimind-gpu}"; BUILD=$PWD/out/kaggle_build   # sur le même disque que le corpus : liens physiques, pas de copie
 
 case "${1:-}" in
   donnees)
-    mkdir -p "$BUILD/data" && find "$BUILD/data" -mindepth 1 -delete; mkdir -p "$BUILD/data/tokenizer_fr65_16k"
-    for f in train_rand2000.npy val_rand2000.npy val_rand2000.langs.json; do ln -f "$PWD/dataset/fr_en/$CORPUS.jsonl.$f" "$BUILD/data/"; done
-    cp -f dataset/fr_en/tokenizer_fr65_16k/* "$BUILD/data/tokenizer_fr65_16k/"
+    mkdir -p "$BUILD/data" && find "$BUILD/data" -mindepth 1 -delete; mkdir -p "$BUILD/data/$(basename "$TOKENIZER")"
+    for f in train_rand2000.npy val_rand2000.npy val_rand2000.langs.json; do ln -f "$PWD/$DATA_DIR/$CORPUS.jsonl.$f" "$BUILD/data/"; done
+    cp -f "$TOKENIZER"/* "$BUILD/data/$(basename "$TOKENIZER")/"
     for f in ${MINIMIND_KAGGLE_EXTRA:-}; do ln -f "$(readlink -f "$f")" "$BUILD/data/$(basename "$f")"; done   # ex. poids de départ
     printf '{"title": "%s", "id": "%s", "licenses": [{"name": "other"}]}\n' "${DATASET#*/}" "$DATASET" > "$BUILD/data/dataset-metadata.json"
     if $KAGGLE datasets status "$DATASET" >/dev/null 2>&1; then $KAGGLE datasets version -p "$BUILD/data" -m "mise à jour" --dir-mode zip
