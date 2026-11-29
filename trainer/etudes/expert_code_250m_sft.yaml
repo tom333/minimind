@@ -1,0 +1,34 @@
+# Ajustement de l'expert « code » 250M (session 2 : 0,564 bit par octet sur du code jamais lu) aux principes de
+# conception (SOLID, YAGNI, KISS, TDD, refactoring…) : 24 624 conversations du site Software Engineering de Stack
+# Exchange (corpus/principes.py ; réponses humaines, CC BY-SA 4.0 ; les questions qui citent un principe en double).
+# Recette d'ajustement de la fiche 12 (Muon 0,002 + AdamW 1e-4), deux passes, fenêtre de 1 024 tokens, vocabulaire
+# étendu. La loss ne porte que sur les réponses. Mesures : loss des réponses sur 500 conversations tenues à part, avant
+# et après ; bits par octet sur le code (ce que l'ajustement fait oublier). Coût cumulé : 13 h 41 + cet ajustement.
+name: expert-code-250m-sft
+sampler: grid
+data_file: code/principes/principes_train.jsonl
+tokenizer_subdir: code/tokenizer_fr65_16k_code
+from_subdir: etude_expert-code-250m-s2
+base:
+  task: sft
+  optimizer: muon
+  muon_lr: 0.002
+  learning_rate: 1e-4
+  warmup_ratio: 0.03
+  weight_decay: 0.1
+  batch_size: 4
+  accumulation_steps: 4
+  max_seq_len: 1024
+  epochs: 2
+  packing: 0
+  use_compile: 0
+  save_resume: 0
+  eval_interval: 1000
+  log_interval: 100
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 18
+  from_weight: expert-code-250m-s2-t0
+space:
+  variante:
+    principes: {}
