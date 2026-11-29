@@ -549,3 +549,25 @@ def test_paquets_loss_et_causalite():
     for refused in (dict(input_ids=x[:, :30]), dict(input_ids=x, use_cache=True)):  # longueur non multiple ; cache de génération
         with pytest.raises(AssertionError):
             model(patch_size=size, **refused)
+
+
+def test_etendre_vocab():
+    """trainer/etendre_vocab.py : les anciens tokens gardent leur ligne d'embedding ; un token ajouté (suite d'espaces)
+    part de la moyenne des embeddings des tokens qui l'écrivaient avant ; la tête de sortie suit l'embedding."""
+    import os
+
+    from tokenizers import AddedToken
+    from transformers import AutoTokenizer
+
+    from trainer.etendre_vocab import extend
+
+    folder = os.path.join(os.path.dirname(__file__), "..", "model")  # tokenizer d'origine de MiniMind, suivi par git
+    base, extended = AutoTokenizer.from_pretrained(folder), AutoTokenizer.from_pretrained(folder)
+    extended.add_tokens([AddedToken(" " * n, normalized=False) for n in (16, 13)])  # deux tokens chacune avant
+    emb = torch.randn(len(base), 8)
+    out = extend({"model.embed_tokens.weight": emb, "lm_head.weight": emb.clone(), "autre": torch.ones(1)}, base, extended)
+    new = out["model.embed_tokens.weight"]
+    assert new.shape == (len(base) + 2, 8) and torch.equal(new[: len(base)], emb) and torch.equal(out["lm_head.weight"], new)
+    old_ids = base(" " * 13, add_special_tokens=False).input_ids
+    assert len(old_ids) > 1 and torch.allclose(new[extended.convert_tokens_to_ids(" " * 13)], emb[old_ids].mean(0))
+    assert torch.equal(out["autre"], torch.ones(1))

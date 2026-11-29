@@ -1,0 +1,42 @@
+# Expert « code » 250M, session 2 (29/11) : reprise des poids de la session 1 (125M tokens de Python ; 0,598 bit par
+# octet sur le code tenu à part, en blocs de 2 048 tokens ; SmolLM2 360M : 0,450), avec trois changements :
+#   - vocabulaire étendu aux suites d'espaces (corpus/espaces.py : −24 % de tokens sur le code ; à 21M et temps égal,
+#     −6,7 % de bits par octet). trainer/etendre_vocab.py a ajouté 31 lignes d'embedding (prose inchangée : 1,066 →
+#     1,068 bit par octet ; code 0,556 → 0,794 avant tout réapprentissage des nouveaux tokens) ;
+#   - 23 bibliothèques Python de référence, code et documentation (30 %, corpus/bibliotheques.py) ;
+#   - code GitHub étiqueté « bonnes pratiques », avec les paires test d'abord (45 %, corpus/pratiques.py), et anglais
+#     (25 %).
+# Recette de reprise (fiche 30). Mesures : bits par octet sur le code GitHub et les bibliothèques tenus à part, face à
+# la session 1 et à SmolLM2 360M ; bancs anglais. Échec si le code GitHub ne passe pas sous 0,598 (le changement de
+# vocabulaire aurait coûté plus qu'il ne rapporte en reprise). Coût cumulé : 9 h 56 + cette session.
+name: expert-code-250m-s2
+sampler: grid
+data_file: code/session2.jsonl
+tokenizer_subdir: code/tokenizer_fr65_16k_code
+from_subdir: experts
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  max_seq_len: 2048
+  batch_size: 2
+  accumulation_steps: 5
+  max_tokens: 140000000
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/expert-code-250m-s2
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 5000
+  detailed_eval: 1
+  eval_interval: 5000
+  log_interval: 250
+  seed: 46
+  hidden_size: 1024
+  num_hidden_layers: 18
+  from_weight: expert-code-s1-etendu
+space:
+  variante:
+    session-2: {}

@@ -9,7 +9,7 @@ Limites connues : une paire se forme sur le nom des fichiers seulement, et dans 
 fonction ni classe du module retenu (noms passe-partout surtout : `config_flow.py`, `views.py`, `utils.py`) ; avec des
 blocs pleins de 2 048 tokens, 24 % des tokens seulement ont la ligne d'étiquettes de leur document dans leur bloc.
 
-Usage : python -m corpus.pratiques
+Usage : python -m corpus.pratiques [--tokenizer dossier] [--out chemin.jsonl]
         → dataset/code/pratiques.jsonl.{train,val}_rand2000.npy (+ .val_rand2000.langs.json) et dataset/code/test/pratiques.jsonl
 """
 
@@ -102,14 +102,20 @@ def tdd_pairs(files):
 
 
 if __name__ == "__main__":
+    import argparse
+
     import numpy as np
     import pyarrow.parquet as pq
     from transformers import AutoTokenizer
 
     # échappements douteux dans le code lu : sans cela, des milliers d'avertissements
     warnings.simplefilter("ignore", SyntaxWarning)
-    out = "dataset/code/pratiques.jsonl"
-    tok = AutoTokenizer.from_pretrained("dataset/fr_en/tokenizer_fr65_16k")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tokenizer", default="dataset/fr_en/tokenizer_fr65_16k", help="dataset/code/tokenizer_fr65_16k_code : vocabulaire étendu aux suites d'espaces (corpus/espaces.py)")
+    parser.add_argument("--out", default="dataset/code/pratiques.jsonl")
+    args = parser.parse_args()
+    out = args.out
+    tok = AutoTokenizer.from_pretrained(args.tokenizer)
     columns = ["code", "repo_name", "path", "license"]
     # dépôt → {chemin: (code, étiquettes)} des fichiers gardés et lisibles par Python 3
     repos, counts, seen, kept = {}, collections.Counter(), 0, 0
