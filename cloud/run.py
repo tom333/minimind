@@ -37,10 +37,16 @@ sh("nproc; free -g | head -2; df -h /tmp | cat", check=False)
 # 2. le code
 os.makedirs(OUT, exist_ok=True)
 archives = glob.glob(f"{INPUT}/**/minimind-code.tar.gz", recursive=True)
+# Kaggle décompresse les archives des jeux de données : on cherche aussi l'arbre du code déjà décompressé
+trees = [os.path.dirname(os.path.dirname(p)) for p in glob.glob(f"{INPUT}/**/trainer/train_pretrain.py", recursive=True)]
 if archives:  # code envoyé en archive privée (scripts/kaggle.sh code) : pas besoin de le publier sur GitHub
     sh(f"rm -rf {SRC}; mkdir -p {SRC} && tar xzf {archives[0]} -C {SRC}")
     os.chdir(SRC)
     print("code : archive", archives[0], flush=True)
+elif trees:
+    sh(f"rm -rf {SRC}; cp -r {trees[0]} {SRC}")
+    os.chdir(SRC)
+    print("code : arbre décompressé", trees[0], flush=True)
 else:
     sh(f"rm -rf {SRC}; git clone --depth 1 -b {CONFIG['ref']} {CONFIG['repo']} {SRC}")
     os.chdir(SRC)
