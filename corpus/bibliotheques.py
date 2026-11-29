@@ -14,7 +14,7 @@ et de l'anglais (25 %, pour la langue des explications).
 
 Licences, vérifiées à la main dans chaque dépôt : BSD 3 clauses (PyTorch et ses tutoriels, pandas, NumPy, SciPy,
 scikit-learn, Django, Flask, Click, Jinja, HTTPX, Celery), MIT (FastAPI, pytest, SQLAlchemy, Pydantic, attrs, Rich),
-Apache 2.0 (Requests, Transformers, aiohttp), PSF (CPython) et licence de Matplotlib (dérivée de la PSF).
+Apache 2.0 (Requests, Transformers, aiohttp, Gradio, Streamlit, Chainlit), PSF (CPython) et licence de Matplotlib (dérivée de la PSF).
 
 Usage : git clone --depth 1 de chaque dépôt dans dataset/code/bibliotheques/brut/<organisation>_<dépôt>, puis
         python -m corpus.bibliotheques
@@ -35,7 +35,7 @@ from .pratiques import header, practices
 RAW = "dataset/code/bibliotheques/brut"
 SKIP = {".git", "third_party", "vendor", "_vendor", "externals", "node_modules"}
 DOC_DIRS = re.compile(
-    r"(^|/)(doc|docs|documentation|tutorials?|\w+_source)(/|$)", re.IGNORECASE
+    r"(^|/)(doc|docs|documentation|guides|tutorials?|\w+_source)(/|$)", re.IGNORECASE
 )
 NOTES = re.compile(r"releases?|changelog|whatsnew|news", re.IGNORECASE)
 
