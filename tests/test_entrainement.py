@@ -89,3 +89,15 @@ def test_comptage_pendant_l_entrainement(corpus, tmp_path):
     assert "comptage pendant l'entraînement" in out and losses and val is not None
     _, plain, _ = train(corpus, tmp_path / "seul", "--save_resume", "0", "--train_subset_tokens", "8192")
     assert losses[1] < plain[1] - 0.5  # dès le premier pas, le comptage aide la loss de mélange
+
+
+def test_entrainement_par_paquets(corpus, tmp_path):
+    """--patch_size 4 : 8 pas par paquets (lots de 16 séquences) puis 15 pas token par token dans le même essai ; la loss
+    de validation, toujours mesurée token par token, baisse nettement une fois l'entraînement passé en mode normal."""
+    import re
+
+    out, losses, val = train(corpus, tmp_path / "p", "--save_resume", "0", "--patch_size", "4", "--max_tokens", "12288",
+                             "--max_steps", "0", "--eval_interval", "8")
+    assert "8 pas par paquets (8192 tokens, lots de 16 séquences), puis 15 pas token par token (3840 tokens)" in out
+    vals = {int(s): float(v) for s, v in re.findall(r"step (\d+): val_loss ([\d.]+)", out)}
+    assert sorted(losses) == list(range(1, 24)) and sorted(vals) == [8, 16, 23] and val < vals[8] - 0.2

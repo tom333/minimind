@@ -489,3 +489,63 @@ def test_couture_apprend_a_suivre_le_bon_expert():
     groups = torch.arange(2).repeat_interleave(64).unsqueeze(1).expand(-1, length)
     last = gate_shares(model, test, groups, "cpu")[2]  # [moitié, (base, expert 0, expert 1)]
     assert last[0, 1] > last[0, 2] + 0.05 and last[1, 2] > last[1, 1] + 0.05
+
+
+def test_pratiques_etiquettes():
+    """Corpus « bonnes pratiques » (corpus/pratiques.py) : étiquettes d'un fichier par analyse statique, dans un ordre
+    fixe ; pas d'étiquettes (None) pour un fichier que Python 3 ne sait pas lire."""
+    from corpus.pratiques import header, practices
+
+    short = 'def add(a: int, b: int) -> int:\n    """Somme de deux entiers."""\n    return a + b\n'
+    assert practices(short) == ["fonctions courtes", "documenté", "typé"]
+    lines = lambda n: "def f(x):\n" + "    x += 1\n" * (n - 1)  # une fonction de n lignes
+    assert practices(lines(30)) == ["fonctions courtes"] and practices(lines(40)) == []
+    ifs = lambda n: "def f(x):\n" + "    if x:\n        x -= 1\n" * n  # une fonction de n branchements
+    assert practices(ifs(10)) == ["fonctions courtes"] and practices(ifs(11)) == []
+    assert practices('print "x"\n') is None  # Python 2
+    assert practices("def test_x():\n    assert True\n") == ["fonctions courtes", "tests"]
+    assert practices("class T(unittest.TestCase):\n    pass\n") == ["tests"]
+    assert header(["documenté", "typé"]) == "# pratiques : documenté ; typé\n" and header([]) == "# pratiques : aucune\n"
+
+
+def test_pratiques_test_d_abord():
+    """Paires « test d'abord » d'un dépôt (corpus/pratiques.py) : le test, une ligne de séparation, puis le module de
+    même nom, peu importe le dossier ; entre deux modules de ce nom, celui dont le dossier ressemble le plus à celui
+    du test. Sans test, pas de paire."""
+    from corpus.pratiques import tdd_pairs
+
+    test, module = "assert get() == 1\n\n", "def get():\n    return 1\n"
+    pair = "# pratiques : test d'abord\nassert get() == 1\n# --- code testé : client.py ---\n" + module
+    files = {"lib/aaa/client.py": "x = 0\n", "src/api/client.py": module, "tests/api/test_client.py": test}
+    assert tdd_pairs(files) == [pair]
+    assert tdd_pairs({"client_test.py": test, "client.py": module, "other.py": "x = 0\n"}) == [pair]
+    assert tdd_pairs({"lib/aaa/client.py": "x = 0\n", "src/api/client.py": module}) == []
+
+
+def test_paquets_loss_et_causalite():
+    """Entraînement par paquets (patch_size=K) : chaque position lit la moyenne des embeddings de K tokens et sa sortie
+    prédit les K tokens du paquet suivant. La loss rendue est celle calculée à la main à partir des logits ; avec
+    patch_size=1, rien ne change, au bit près ; changer un token ne modifie aucune sortie des paquets précédents."""
+    import torch.nn.functional as F
+
+    torch.manual_seed(0)
+    model = MiniMindForCausalLM(MiniMindConfig(**SMALL)).eval()
+    x, size = torch.randint(0, 6400, (2, 32)), 4
+    labels = x.clone()
+    labels[0, 9] = -100  # une cible non comptée
+    with torch.no_grad():
+        out = model(x, labels=labels, patch_size=size)
+        by_hand = [F.cross_entropy(out.logits[b, i], labels[b, (i + 1) * size + k])  # paquet i → tokens du paquet i+1
+                   for b in range(2) for i in range(7) for k in range(size) if labels[b, (i + 1) * size + k] != -100]
+        assert out.logits.shape == (2, 8, 6400) and len(by_hand) == 55
+        assert abs(out.loss - torch.stack(by_hand).mean()) < 1e-5
+        plain, same = model(x, labels=x), model(x, labels=x, patch_size=1)
+        usual = F.cross_entropy(plain.logits[:, :-1].reshape(-1, 6400), x[:, 1:].reshape(-1))
+        assert torch.equal(same.logits, plain.logits) and torch.equal(same.loss, plain.loss) and torch.equal(same.loss, usual)
+        y = x.clone()
+        y[:, 20] = (y[:, 20] + 1) % 6400  # un token du paquet 5 : les sorties des paquets 0 à 4 ne bougent pas
+        other = model(y, patch_size=size).logits
+    assert (out.logits[:, :5] - other[:, :5]).abs().max() < 1e-5 and (out.logits[:, 5:] - other[:, 5:]).abs().max() > 1e-4
+    for refused in (dict(input_ids=x[:, :30]), dict(input_ids=x, use_cache=True)):  # longueur non multiple ; cache de génération
+        with pytest.raises(AssertionError):
+            model(patch_size=size, **refused)

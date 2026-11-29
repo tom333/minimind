@@ -151,7 +151,7 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
             if use_mdm:
                 loss = mdm_loss(model, input_ids)
             else:
-                res = model(input_ids, labels=None if args.count_cache else labels)
+                res = model(input_ids, labels=None if args.count_cache else labels, patch_size=args.patch_size if global_step <= patch_steps else 1)
                 if args.count_cache:  # mélange avec le comptage : le modèle n'apprend que ce que le comptage ne sait pas
                     logp_count, family = (t.to(args.device, non_blocking=True) for t in cached[-2:])
                     logits = res.logits[:, :-1].float()
@@ -193,7 +193,8 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
             eta_min = spend_time / max(step - start_step, 1) * (iters - step) // 60
             Logger(f'Epoch:[{epoch + 1}/{args.epochs}]({step}/{iters}), loss: {current_loss:.4f}, logits_loss: {current_logits_loss:.4f}, aux_loss: {current_aux_loss:.4f}, lr: {current_lr:.8f}, epoch_time: {eta_min:.1f}min')
             if wandb: wandb.log({"loss": current_loss, "logits_loss": current_logits_loss, "aux_loss": current_aux_loss, "learning_rate": current_lr, "epoch_time": eta_min})
-            track(mlflow, 'log_metrics', {"train_loss": current_loss, "learning_rate": current_lr, "tokens_seen": global_step * tokens_per_step, "tokens_per_sec": (step - start_step) * tokens_per_step / spend_time, "train_tokens_per_sec": (step - start_step) * tokens_per_step / max(spend_time - eval_seconds[0], 1e-9)}, step=global_step)
+            seen = tokens_seen(global_step) - tokens_seen(global_step - step + start_step)  # tokens lus depuis le début de l'epoch (ou la reprise)
+            track(mlflow, 'log_metrics', {"train_loss": current_loss, "learning_rate": current_lr, "tokens_seen": tokens_seen(global_step), "tokens_per_sec": seen / spend_time, "train_tokens_per_sec": seen / max(spend_time - eval_seconds[0], 1e-9)}, step=global_step)
 
         if val_loader is not None and (step % args.eval_interval == 0 or last_step):
             eval_start = time.time()
@@ -334,6 +335,8 @@ if __name__ == "__main__":
     parser.add_argument("--muon_lr", default=0.02, type=float, help="LR de pointe de Muon (suit le même warmup/cosinus que l'AdamW)")
     parser.add_argument("--packing", default=0, type=int, choices=[0, 1], help="Sequence packing : blocs pleins sans padding (0=non, 1=oui)")
     parser.add_argument("--max_tokens", default=0, type=int, help="Budget de tokens traités (batch_size*max_seq_len par step) ; 0 = epochs complètes")
+    parser.add_argument("--patch_size", default=1, type=int, help="Entraînement par paquets (Patch-Level Training, Shao et al. 2025) : au début, le modèle lit le texte par paquets de K tokens (moyenne de leurs embeddings) et prédit les K tokens du paquet suivant ; 1 = désactivé")
+    parser.add_argument("--patch_ratio", default=0.667, type=float, help="Avec --patch_size : part du budget --max_tokens lue par paquets, au début ; le reste est lu token par token")
     parser.add_argument("--val_docs", default=2000, type=int, help="Nb de documents (fin du fichier) réservés à la validation ; 0 = pas de validation")
     parser.add_argument("--eval_interval", default=500, type=int, help="Intervalle (steps) d'évaluation de la val_loss")
     parser.add_argument("--use_mlflow", action="store_true", help="Logger params/métriques dans MLflow")
@@ -450,9 +453,21 @@ if __name__ == "__main__":
     total_steps = args.epochs * steps_per_epoch
     if args.max_tokens > 0: total_steps = min(total_steps, args.max_tokens // tokens_per_step)
     if args.max_steps > 0: total_steps = min(total_steps, args.max_steps)
+    patch_steps = 0
+    if args.patch_size > 1:
+        # Entraînement par paquets (Patch-Level Training, Shao et al., ICLR 2025) : la part patch_ratio du budget de tokens
+        # est lue d'abord par paquets, en lots patch_size fois plus grands (autant de positions qu'un pas normal, donc à
+        # peu près le même temps), le reste token par token. Calendrier, journaux et évaluations restent indexés sur les pas.
+        assert args.task == 'pretrain' and args.objective == 'ar' and args.packing and args.max_tokens > 0 and not (args.max_steps or args.teacher or args.teacher_cache or args.count_cache or dist.is_initialized()), "--patch_size demande --task pretrain --objective ar --packing 1 --max_tokens N, sans --max_steps, distillation, comptage ni mode distribué"
+        patch_tokens = int(args.patch_ratio * args.max_tokens)
+        patch_steps = patch_tokens // (args.patch_size * tokens_per_step)
+        total_steps = patch_steps + (args.max_tokens - patch_tokens) // tokens_per_step
+        assert (total_steps + (args.patch_size - 1) * patch_steps) * args.batch_size <= len(train_ds), "--patch_size : le budget de tokens doit tenir dans une seule lecture du corpus"
+        Logger(f'paquets de {args.patch_size} : {patch_steps} pas par paquets ({patch_steps * args.patch_size * tokens_per_step} tokens, lots de {args.patch_size * args.batch_size} séquences), puis {total_steps - patch_steps} pas token par token ({(total_steps - patch_steps) * tokens_per_step} tokens)')
+    tokens_seen = lambda step: (step + (args.patch_size - 1) * min(step, patch_steps)) * tokens_per_step  # un pas par paquets lit patch_size fois plus de tokens
     # lecture anticipée : même calendrier du taux d'apprentissage que l'essai complet, arrêt à une fraction du parcours
     stop_step = max(1, int(args.stop_fraction * total_steps)) if args.stop_fraction > 0 else total_steps
-    Logger(f'train: {len(train_ds)} séquences, total_steps: {total_steps} (~{total_steps * tokens_per_step / 1e6:.0f}M tokens)')
+    Logger(f'train: {len(train_ds)} séquences, total_steps: {total_steps} (~{tokens_seen(total_steps) / 1e6:.0f}M tokens)')
     train_sampler = DistributedSampler(train_ds) if dist.is_initialized() else None
     scaler = torch.amp.GradScaler('cuda', enabled=(args.dtype == 'float16'))
     if args.zero_init:  # sortie de chaque sous-bloc nulle au départ : h + 0 = h
@@ -538,6 +553,9 @@ if __name__ == "__main__":
         setup_seed(args.seed + epoch); indices = torch.randperm(len(train_ds)).tolist()
         skip = start_step if (epoch == start_epoch and start_step > 0) else 0
         batch_sampler = SkipBatchSampler(train_sampler or indices, args.batch_size, skip)
+        if args.patch_size > 1:  # lots patch_size fois plus grands pendant les patch_steps premiers pas, normaux ensuite
+            sizes = [args.patch_size * args.batch_size] * patch_steps + [args.batch_size] * (total_steps - patch_steps)
+            batch_sampler = [b.tolist() for b in torch.tensor(indices[:sum(sizes)]).split(sizes)][skip:]
         if args.task == 'sft':  # batches triés par longueur + padding dynamique (pas de reprise au milieu d'une epoch)
             loader = DataLoader(train_ds, batch_sampler=bucketed_batches(sft_lengths, args.batch_size, args.seed + epoch), collate_fn=collate_sft, num_workers=args.num_workers, pin_memory=True)
         else:

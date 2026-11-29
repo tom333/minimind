@@ -236,6 +236,7 @@ class MiniMindModel(nn.Module):
         attention_mask=None,
         past_key_values=None,
         use_cache=False,
+        patch_size=1,
         **kwargs,
     ):
         batch_size, seq_length = input_ids.shape
@@ -248,6 +249,15 @@ class MiniMindModel(nn.Module):
             past_key_values[0][0].shape[1] if past_key_values[0] is not None else 0
         )
         hidden_states = self.embed_tokens(input_ids)  # ids → vecteurs [B, T, 768]
+        if patch_size > 1:
+            # Entraînement par paquets (Patch-Level Training, Shao et al., ICLR 2025) : chaque position lit la moyenne des
+            # embeddings de patch_size tokens ; les blocs ne traitent plus que seq_length / patch_size positions.
+            assert seq_length % patch_size == 0, "paquets : la longueur doit être un multiple de patch_size"
+            assert attention_mask is None and not use_cache and not start_pos, "paquets : ni masque ni cache de génération"
+            assert self.ngram is None and not self.loop and not self.dca_k and all(l.router is None for l in self.layers), (
+                "paquets : ni tables de n-grammes, ni boucle, ni DeepCrossAttention, ni routage")
+            seq_length //= patch_size
+            hidden_states = hidden_states.view(batch_size, seq_length, patch_size, -1).mean(2)
         if self.ngram is not None:
             if start_pos:  # le cache ne garde pas les tokens précédents, dont le hachage a besoin
                 raise NotImplementedError("tables de n-grammes : génération avec cache non gérée")
@@ -355,10 +365,11 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         use_cache=False,
         logits_to_keep=0,
         labels=None,
+        patch_size=1,
         **kwargs,
     ):
         hidden_states, past_key_values, aux_loss = self.model(
-            input_ids, attention_mask, past_key_values, use_cache, **kwargs
+            input_ids, attention_mask, past_key_values, use_cache, patch_size=patch_size, **kwargs
         )
         slice_indices = (
             slice(-logits_to_keep, None)
@@ -375,11 +386,18 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         #   phrase [Le, chat, dort] : sortie@"Le" doit prédire "chat", sortie@"chat" → "dort".
         #   cross_entropy mesure l'erreur. ignore_index=-100 : positions non comptées
         #   (ex. en SFT, la question de l'utilisateur et le padding sont mis à -100).
-        if labels is not None:
+        if labels is not None and patch_size == 1:
             x, y = logits[..., :-1, :].contiguous(), labels[..., 1:].contiguous()
             loss = F.cross_entropy(
                 x.view(-1, x.size(-1)), y.view(-1), ignore_index=-100
             )
+        elif labels is not None:
+            # Paquets : la sortie de la position i prédit, d'une seule distribution, les patch_size tokens du paquet i+1
+            # (moyenne de leurs entropies croisées ; comme plus haut, les cibles à -100 ne comptent pas).
+            logp = F.log_softmax(logits[:, :-1], dim=-1)
+            y = labels[:, patch_size:].reshape(labels.size(0), -1, patch_size)
+            keep = y != -100
+            loss = -(logp.gather(-1, y.clamp_min(0)) * keep).sum() / keep.sum()
         return MoeCausalLMOutputWithPast(
             loss=loss,
             aux_loss=aux_loss,
