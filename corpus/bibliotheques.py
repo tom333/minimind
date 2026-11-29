@@ -6,7 +6,7 @@ de PyTorch, de Django ou de CPython, 86 sur 1 296 pour pandas.
 Les fichiers Python passent les filtres de corpus/code.py et reçoivent la ligne d'étiquettes de corpus/pratiques.py ;
 la documentation (.rst, .md, .txt des dossiers de documentation et de tutoriels, et les README) est gardée telle
 quelle, sans notes de version. Les dossiers de code tiers embarqué (third_party, vendor) sont écartés. Un fichier sur
-50, tiré sur son chemin, est tenu à part pour la validation et le test.
+50, tiré sur son chemin, est tenu à part : la moitié pour la validation, l'autre pour le test.
 
 Puis le mélange de la session 2 de l'expert, au vocabulaire étendu aux suites d'espaces (corpus/espaces.py) : toutes
 les bibliothèques (30 %), une tranche du code GitHub étiqueté (45 %, corpus/pratiques.py lancé avec ce vocabulaire)
@@ -106,9 +106,10 @@ if __name__ == "__main__":
         counts["code" if rel.endswith(".py") else "doc"] += 1
         (held if held_out(rel) else train).append(text)
     random.Random(0).shuffle(held)
-    lib_train, lib_val = tokens(train), tokens(held[:1000])
+    val, test = held[: len(held) // 2][:1000], held[len(held) // 2 :][:1000]  # moitié chacun
+    lib_train, lib_val = tokens(train), tokens(val)
     with open("dataset/code/test/bibliotheques.jsonl", "w", encoding="utf-8") as f:
-        for text in held[1000:2000]:
+        for text in test:
             f.write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
 
     # mélange de la session 2 : bibliothèques 30 %, code GitHub étiqueté 45 %, anglais 25 %
@@ -137,7 +138,7 @@ if __name__ == "__main__":
     )[:1000]
     np.save(f"{out}.val_rand2000.npy", np.concatenate([lib_val, code_val]))
     json.dump(
-        ["bibliotheques"] * min(len(held), 1000) + code_groups,
+        ["bibliotheques"] * len(val) + code_groups,
         open(f"{out}.val_rand2000.langs.json", "w"),
     )
     print(
