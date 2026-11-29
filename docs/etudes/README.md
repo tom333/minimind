@@ -52,6 +52,9 @@ au même titre que les autres.
 | [32](32-experts-separes.md) | Experts entraînés séparément, routés ou en collaboration | un expert par langue bat le modèle bilingue à calcul égal (−0,034 de loss à 71M, de zéro) ; deux experts 150M en parallèle, 4 h d'horloge : 1,010 bit par octet, meilleur modèle de zéro du projet ; collaboration peu utile | gain |
 | [33](33-raisonnement.md) | Raisonnement : problèmes générés, profondeur, boucle | 0 → 15 % de bonnes réponses de 1 à 6 étapes avec 15 % de problèmes, 26 % en repartant du 71M de 8 h, presque rien au-delà de 6 étapes ; profondeur et boucle (avec ou sans portes) sans effet | gain partiel |
 | [34](34-deepcrossattention.md) | DeepCrossAttention : connexions résiduelles apprises | −0,001 de loss (bruit 0,012) pour 22 % de temps en plus, à 71M et 50M tokens | négatif à cette échelle |
+| [35](35-fenetre-de-contexte.md) | Ce que coûte la fenêtre de 340 tokens | 85 % des tokens privés d'une partie de leur contexte, rien de lisible au-delà ; 1 024 ou 2 048 tokens : −0,06 à −0,08 sur les textes longs, +0,04 à +0,08 sur les courts | gain sous condition |
+| [36](36-couture-des-experts.md) | Faire communiquer des experts : la couture | experts gelés reliés par des coutures : 2,878 contre 2,914 pour le routage ; les portes trouvent seules le bon expert ; calcul ×3 à l'usage | gain |
+| [37](37-vocabulaire-du-code-et-paquets.md) | Vocabulaire du code, entraînement par paquets | +31 tokens d'espaces : −24 % de tokens et −6,7 % de bits par octet sur le code ; paquets de 4 : rien à temps égal | gain / négatif |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 

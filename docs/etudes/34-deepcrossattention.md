@@ -17,8 +17,8 @@ cartes T4 de Kaggle en parallèle (une par variante). Bruit : 0,012 de loss. Plu
 
 | Variante | Paramètres | Durée | Loss | Loss FR | Loss EN | Tokens fréquents / moyens / rares |
 |---|---|---|---|---|---|---|
-| Témoin (somme résiduelle) | 71,28M | 44,6 min | 3,461 | 3,296 | 3,762 | 2,343 / 4,341 / 5,534 |
-| DeepCrossAttention, `k` = 2 | 71,38M | 54,3 min | 3,460 | 3,295 | 3,761 | 2,342 / 4,340 / 5,532 |
+| Témoin (somme résiduelle) | 71,28M | 46,9 min | 3,461 | 3,296 | 3,762 | 2,343 / 4,341 / 5,534 |
+| DeepCrossAttention, `k` = 2 | 71,38M | 57,1 min | 3,460 | 3,295 | 3,761 | 2,342 / 4,340 / 5,532 |
 
 Écart : −0,001 de loss, douze fois sous le bruit, pour 22 % de temps en plus.
 

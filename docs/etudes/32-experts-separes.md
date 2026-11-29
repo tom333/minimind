@@ -149,3 +149,19 @@ pas le même nombre de tokens.
 `experts_71m.yaml`, `experts_zero_21m.yaml`, `experts_zero_71m.yaml`, `experts_4h.yaml` (anglais : `scripts/kaggle.sh`,
 cache des seuls tokens anglais) ; `trainer/eval_experts.py` (`--gate_data`
 pour le combineur appris, `nom=a.pth+b.pth` pour une fusion des poids).
+
+**Complément du 29/11 : bancs standards** (lm-evaluation-harness, précision en %, plus haut = mieux ; chaque expert
+jugé sur les épreuves de sa langue). Repères : nos généralistes et SmolLM2 360M.
+
+| Épreuve | Experts 150M (4 h d'horloge) | Généraliste 150M (4 h) | Généraliste 250M (6 h 26) | SmolLM2 360M |
+|---|---|---|---|---|
+| Grammaire FR (±4,4) | **71,4** | 63,9 | 68,1 | 44,5 |
+| Vocabulaire FR (±4,5) | **64,7** | 58,0 | 61,3 | 37,0 |
+| HellaSwag FR (±0,5) | 28,3 | 28,3 | 28,8 | 31,8 |
+| ARC facile EN (±1,0) | **41,9** | 38,0 | 38,4 | 67,9 |
+| HellaSwag EN (±0,5) | **28,8** | 27,6 | 28,0 | 56,3 |
+| PIQA EN (±1,2) | **57,4** | 55,4 | 55,5 | 72,1 |
+| SciQ EN (±1,5) | **62,2** | 61,7 | 59,7 | 86,5 |
+
+Les experts sont devant les deux généralistes sur six épreuves sur sept, nettement sur ARC facile et HellaSwag
+anglais ; XNLI, ARC FR et Belebele restent au hasard pour tous. L'anglais reste loin de SmolLM2 360M.
