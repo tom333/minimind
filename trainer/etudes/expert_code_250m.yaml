@@ -1,0 +1,43 @@
+# Expert « code » 250M (29/11, règle « 4 h par session ») : le 250M de la session 2 (loss 2,859) est copié et poursuit
+# seul sur du code Python sous licence permissive (corpus/code.py : 1,03 Md de tokens de code + 25 % d'anglais pour
+# garder la langue des commentaires). Le 250M d'origine n'est plus entraîné : il sert de départ commun aux experts,
+# qui pourront être cousus ensuite (trainer/couture.py).
+# Fenêtre de 2 048 tokens : 91 % des tokens d'un fichier Python sont au-delà du 340e (médiane 1 797 tokens par
+# fichier), et un modèle formé à 340 ne sait rien lire au-delà (trainer/eval_contexte.py). Le lot passe à 2 séquences
+# cumulées 5 fois, soit ~20 000 tokens par mise à jour comme les autres essais (sonde : 4,9 Go, ~9,7k tokens/s).
+# Recette de reprise (fiche 30). Au départ, la loss d'entraînement est gonflée par les tokens au-delà du 340e, que le
+# modèle ne sait pas lire ; si elle n'est pas retombée après ~10M tokens, l'essai est à reprendre en 1 024.
+# Validation toutes les 5 000 séquences de lots (~20M tokens) : elle lit 7M tokens, soit ~2 min à chaque fois.
+# Mesures : loss de validation sur 2 000 fichiers de dépôts tenus à part ; bits par octet sur 1 000 autres fichiers
+# et sur nos cinq jeux de texte (ce que l'expert oublie) ; bancs standards. Coût cumulé : 6 h 26 + cette session.
+name: expert-code-250m
+sampler: grid
+data_file: code/code_py.jsonl
+tokenizer_subdir: fr_en/tokenizer_fr65_16k
+from_subdir: etude_base-250m-s2
+base:
+  optimizer: muon
+  muon_lr: 0.003
+  learning_rate: 2e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  max_seq_len: 2048
+  batch_size: 2
+  accumulation_steps: 5
+  max_tokens: 125000000
+  max_hours: 4.25
+  resume_dir: /data/out/reprises/expert-code-250m
+  packing: 1
+  use_compile: 1
+  save_resume: 1
+  save_interval: 5000
+  detailed_eval: 1
+  eval_interval: 5000
+  log_interval: 250
+  seed: 45
+  hidden_size: 1024
+  num_hidden_layers: 18
+  from_weight: base-250m-s2-t0
+space:
+  variante:
+    code: {}

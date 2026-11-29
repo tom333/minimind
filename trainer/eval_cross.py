@@ -23,7 +23,7 @@ import torch.nn.functional as F
 
 DATA_DIR = os.environ.get("MINIMIND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..", "dataset"))
 TEST_DIR = os.environ.get("MINIMIND_TEST_DIR", os.path.join(DATA_DIR, "fr_en", "test"))  # ex. dataset/code/test
-SEQ = 340
+SEQ = int(os.environ.get("MINIMIND_SEQ", 340))  # fenêtre de lecture, en tokens : celle de l'entraînement du modèle mesuré
 
 
 @torch.no_grad()
@@ -35,7 +35,7 @@ def score(model, tokenizer, texts, batch_size=64, device="cuda"):
     blocks = torch.tensor(ids[: len(ids) // SEQ * SEQ]).view(-1, SEQ)
     n_bytes = sum(len(t.encode("utf-8")) for t in texts) * (blocks.numel() / len(ids))  # part réellement évaluée
     nll, count = 0.0, 0
-    for b in blocks.split(batch_size):
+    for b in blocks.split(max(1, batch_size * 340 // SEQ)):  # même nombre de tokens par lot, quelle que soit la fenêtre
         b = b.to(device)
         with torch.autocast(device, dtype=torch.bfloat16):
             logits = model(b).logits[:, :-1].float()
