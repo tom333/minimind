@@ -1,6 +1,6 @@
 # Études
 
-Journal des expériences menées sur ce dépôt, du 16 au 27 novembre 2026. Chaque fiche répond à une
+Journal des expériences menées sur ce dépôt, du 16 au 29 novembre 2026. Chaque fiche répond à une
 question, avec son protocole, ses mesures, sa conclusion et ses limites. Les résultats négatifs y figurent
 au même titre que les autres.
 
@@ -50,7 +50,8 @@ au même titre que les autres.
 | [30](30-terme-tokens-et-croissance.md) | Payer le terme tokens sur un petit modèle, puis l'agrandir ? | le terme tokens est le même de 21M à 150M ; agrandir n'en transmet que 25 % (tôt) et 10 % (tard) | négatif |
 | [31](31-entrainement-en-entiers.md) | Entraîner en entiers sur les cœurs tensoriels | int8 sans perte, −20 % de temps à 71M et −23 % à 150M avec des noyaux dédiés (+28 % de débit à ~320M) ; 4 bits et ternaire 4 bits : +0,22 et +0,27 | gain |
 | [32](32-experts-separes.md) | Experts entraînés séparément, routés ou en collaboration | un expert par langue bat le modèle bilingue à calcul égal (−0,034 de loss à 71M, de zéro) ; deux experts 150M en parallèle, 4 h d'horloge : 1,010 bit par octet, meilleur modèle de zéro du projet ; collaboration peu utile | gain |
-| [33](33-raisonnement.md) | Raisonnement : problèmes générés, profondeur, boucle | 0 → 15 % de bonnes réponses de 1 à 6 étapes avec 15 % de problèmes, presque rien au-delà ; profondeur sans effet ; boucle à portes éteinte par le modèle (en cours) | en cours |
+| [33](33-raisonnement.md) | Raisonnement : problèmes générés, profondeur, boucle | 0 → 15 % de bonnes réponses de 1 à 6 étapes avec 15 % de problèmes, 26 % en repartant du 71M de 8 h, presque rien au-delà de 6 étapes ; profondeur et boucle (avec ou sans portes) sans effet | gain partiel |
+| [34](34-deepcrossattention.md) | DeepCrossAttention : connexions résiduelles apprises | −0,001 de loss (bruit 0,012) pour 22 % de temps en plus, à 71M et 50M tokens | négatif à cette échelle |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
