@@ -18,11 +18,12 @@ import sys
 CONFIG = __CONFIG__
 
 SRC, OUT, INPUT = "/tmp/minimind", CONFIG["out"], CONFIG["input"]  # code et environnement hors de la sortie sauvegardée
+PIPEFAIL = "set -o pipefail; "  # le code de sortie est celui de l'entraînement, pas celui du grep qui filtre son journal
 
 
 def sh(cmd, check=True):
     print(f"\n$ {cmd}", flush=True)
-    return subprocess.run(cmd, shell=True, check=check).returncode
+    return subprocess.run(PIPEFAIL + cmd, shell=True, check=check, executable="/bin/bash").returncode
 
 
 def cuda_ok(python):
@@ -68,7 +69,8 @@ if not cuda_ok(python):
 # 4. les données (entraînement seulement) : tokens en cache (.npy), étiquettes de langue et tokenizer
 if CONFIG["mode"] in ("train", "paralleles"):
     caches = glob.glob(f"{INPUT}/**/*.train_rand2000.npy", recursive=True)
-    tokenizers = glob.glob(f"{INPUT}/**/tokenizer.json", recursive=True)
+    # le code décompressé contient le tokenizer d'origine de MiniMind (6 400 tokens) dans model/ : ce n'est pas le nôtre
+    tokenizers = [t for t in glob.glob(f"{INPUT}/**/tokenizer.json", recursive=True) if not any(t.startswith(tree + "/") for tree in trees)]
     if not caches or not tokenizers:
         sh(f"find {INPUT} -maxdepth 4 | head -50", check=False)
         sys.exit(f"Données introuvables dans {INPUT} : ont-elles été envoyées ?")
@@ -99,7 +101,7 @@ elif CONFIG["mode"] == "paralleles":  # plusieurs entraînements en même temps,
                f"--data_path {data_path} --tokenizer_path {tokenizer_path} --save_dir {OUT} --save_resume 0 "
                f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep -v Warning > {OUT}/{name}.log")
         print(f"\n$ {cmd}", flush=True)
-        procs.append(subprocess.Popen(cmd, shell=True))
+        procs.append(subprocess.Popen(PIPEFAIL + cmd, shell=True, executable="/bin/bash"))
     print("codes de sortie :", [p.wait() for p in procs], flush=True)
 elif CONFIG["mode"] == "cmd":  # commande libre dans trainer/ avec l'environnement du dépôt (diagnostics)
     sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
