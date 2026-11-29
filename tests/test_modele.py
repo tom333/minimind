@@ -604,3 +604,25 @@ def test_grpo_tirage_et_perte():
     model.eval()
     after = logp(good), logp(bad)
     assert after[0] > before[0] and after[1] < before[1]
+
+
+def test_couture_melange_des_tetes():
+    """Couture avec mélange des têtes (trainer/couture.py, mix_heads) : la sortie est une distribution normalisée ; au
+    départ (porte à zéro), c'est la moyenne des distributions de la base et de l'expert, chacun lisant son propre état
+    (sans coutures entre eux, les deux modèles lisent le texte comme s'ils étaient seuls) ; la porte reçoit un gradient."""
+    import torch.nn.functional as F
+
+    from trainer.couture import Stitched
+
+    torch.manual_seed(0)
+    shape = dict(vocab_size=64, hidden_size=32, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=2)
+    hub, expert = MiniMindForCausalLM(MiniMindConfig(**shape)).eval(), MiniMindForCausalLM(MiniMindConfig(**shape)).eval()
+    model = Stitched([hub, expert], every=2, mix_heads=True)
+    model.stitches.clear()  # sans coutures : chaque modèle lit seul
+    ids = torch.randint(0, 64, (2, 12))
+    out = model(ids)
+    with torch.no_grad():
+        mean = (hub(ids).logits.softmax(-1) + expert(ids).logits.softmax(-1)) / 2
+    assert torch.allclose(out.logits.exp(), mean, atol=1e-5) and torch.allclose(out.logits.exp().sum(-1), torch.ones(2, 12), atol=1e-5)
+    F.cross_entropy(out.logits[:, :-1].reshape(-1, 64), ids[:, 1:].reshape(-1)).backward()
+    assert model.mix.weight.grad.abs().sum() > 0

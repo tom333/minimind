@@ -71,10 +71,15 @@ class Stitch(nn.Module):
 class Stitched(nn.Module):
     """La base (premier modèle) et ses experts, gelés, cousus tous les `every` blocs."""
 
-    def __init__(self, models, every=2):
+    def __init__(self, models, every=2, mix_heads=False):
         super().__init__()
         self.models = nn.ModuleList(models).requires_grad_(False)
         self.config = models[0].config
+        # sortie : la tête de la base seule, ou un mélange appris (par token) des têtes de tous les modèles, chacune
+        # lisant l'état propre de son modèle ; porte à zéro au départ, soit des parts égales
+        self.mix = nn.Linear(self.config.hidden_size, len(models)) if mix_heads else None
+        if self.mix is not None:
+            nn.init.zeros_(self.mix.weight), nn.init.zeros_(self.mix.bias)
         after = range(self.config.num_hidden_layers, 0, -every)  # du dernier bloc au premier : experts → base, puis base → experts, …
         self.stitches = nn.ModuleDict(
             {str(j): Stitch(self.config.hidden_size, len(models) - 1, into_hub=k % 2 == 0) for k, j in enumerate(after)}
@@ -85,18 +90,27 @@ class Stitched(nn.Module):
         hub = self.models[0]
         pos = hub.model.freqs_cos[: input_ids.size(1)], hub.model.freqs_sin[: input_ids.size(1)]
         states, gates = [m.model.embed_tokens(input_ids) for m in self.models], {}
-        for j in range(1, self.config.num_hidden_layers + 1):
+        last = self.config.num_hidden_layers
+        for j in range(1, last + 1):
             states = [m.model.layers[j - 1](h, pos)[0] for m, h in zip(self.models, states)]
+            if j == last:
+                own = states[1:]  # états propres des experts, avant que la dernière couture ne les projette vers la base
             if str(j) in self.stitches:
                 hub_state, expert_states, gates[j] = self.stitches[str(j)](states[0], states[1:])
                 states = [hub_state, *expert_states]
-        return SimpleNamespace(logits=hub.lm_head(hub.model.norm(states[0])), gates=gates)
+        logits = hub.lm_head(hub.model.norm(states[0]))
+        if self.mix is not None:  # log du mélange des probabilités : log Σ g_i p_i
+            heads = [logits] + [m.lm_head(m.model.norm(h)) for m, h in zip(self.models[1:], own)]
+            g = self.mix(F.rms_norm(states[0], (states[0].size(-1),))).float().log_softmax(-1)
+            logits = torch.logsumexp(torch.stack([h.float().log_softmax(-1) for h in heads], -1) + g.unsqueeze(-2), -1)
+            gates[last + 1] = g.exp().unsqueeze(-2)  # [lot, longueur, 1, modèles], comme les portes des coutures
+        return SimpleNamespace(logits=logits, gates=gates)
 
 
 def train(model, blocks, device, batch_size=32, lr=3e-4):
     """Entraîne les coutures une passe sur des blocs de tokens [blocs, longueur] (modèles gelés) : AdamW sans decay,
     montée linéaire du taux d'apprentissage sur le premier dixième des pas, puis cosinus."""
-    params = list(model.stitches.parameters())
+    params = [p for p in model.parameters() if p.requires_grad]  # coutures (et mélange des têtes) : les modèles sont gelés
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
     steps, start = math.ceil(len(blocks) / batch_size), time.time()
     for step, b in enumerate(blocks.split(batch_size), start=1):
@@ -140,6 +154,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch_size", default=32, type=int)
     parser.add_argument("--learning_rate", default=3e-4, type=float)
     parser.add_argument("--every", default=2, type=int, help="une couture tous les N blocs")
+    parser.add_argument("--mix_heads", default=0, type=int, help="1 : la sortie mêle les têtes de tous les modèles (porte apprise par token)")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
 
@@ -153,7 +168,7 @@ if __name__ == "__main__":
         model.load_state_dict(weights)
         names.append(name)
         models.append(model)
-    stitched = Stitched(models, args.every).to(args.device)
+    stitched = Stitched(models, args.every, bool(args.mix_heads)).to(args.device)
     learned = sum(p.numel() for p in stitched.stitches.parameters())
     print(f"coutures après les blocs {sorted(map(int, stitched.stitches))} : {learned / 1e6:.1f}M paramètres appris, {sum(p.numel() for p in stitched.models.parameters()) / 1e6:.0f}M gelés", flush=True)
 
@@ -180,7 +195,8 @@ if __name__ == "__main__":
     measure("couture après entraînement", stitched)
 
     for j, shares in sorted(gate_shares(stitched, val_blocks, val_groups, args.device).items()):
-        into_hub = stitched.stitches[str(j)].into_hub
-        kind = "experts → base, part de chaque modèle dans l'état de la base" if into_hub else "base → experts, part de la base dans l'état de chaque expert"
+        into_hub = str(j) not in stitched.stitches or stitched.stitches[str(j)].into_hub  # au-delà du dernier bloc : le mélange des têtes
+        kind = ("sortie, part de la tête de chaque modèle" if str(j) not in stitched.stitches else
+                "experts → base, part de chaque modèle dans l'état de la base" if into_hub else "base → experts, part de la base dans l'état de chaque expert")
         rows = [f"{g} [" + "  ".join(f"{c} {v:.2f}" for c, v in zip(names if into_hub else names[1:], row.tolist())) + "]" for g, row in zip(group_names, shares)]
         print(f"portes après le bloc {j} ({kind}) : " + "   ".join(rows))
