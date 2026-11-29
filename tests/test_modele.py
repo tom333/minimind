@@ -411,3 +411,81 @@ def test_deep_cross_attention():
     out = dca(ids).logits
     assert not torch.allclose(out, base(ids).logits, atol=1e-4)
     assert torch.allclose(torch.compile(dca, backend="eager")(ids).logits, out, atol=1e-5)
+
+
+def test_couture_cablage():
+    """Couture (trainer/couture.py) : des experts identiques à la base redonnent exactement la base, quelles que soient
+    les portes ; les deux sortes de couture alternent et la dernière ramène les experts dans la base ; seules les
+    coutures reçoivent un gradient."""
+    import copy
+
+    import torch.nn.functional as F
+
+    from trainer.couture import Stitched
+
+    torch.manual_seed(0)
+    shape = dict(vocab_size=64, hidden_size=32, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=2)
+    hub = MiniMindForCausalLM(MiniMindConfig(**shape)).eval()
+    ids = torch.randint(0, 64, (2, 12))
+    same = Stitched([hub, copy.deepcopy(hub), copy.deepcopy(hub)])
+    assert [(j, s.into_hub) for j, s in same.stitches.items()] == [("4", True), ("2", False)]
+    with torch.no_grad():
+        for stitch in same.stitches.values():
+            stitch.gate.weight.normal_()
+        assert torch.allclose(same(ids).logits, hub(ids).logits, atol=1e-5)
+    model = Stitched([hub] + [MiniMindForCausalLM(MiniMindConfig(**shape)) for _ in range(2)])
+    out = model(ids)
+    assert not torch.allclose(out.logits, hub(ids).logits, atol=1e-3)
+    assert out.gates[2].shape == (2, 12, 32, 2) and out.gates[4].shape == (2, 12, 32, 3)
+    F.cross_entropy(out.logits[:, :-1].reshape(-1, 64), ids[:, 1:].reshape(-1)).backward()
+    assert all(p.grad is None for p in model.models.parameters())
+    assert all(p.grad.abs().sum() > 0 for p in model.stitches.parameters())
+
+
+def test_couture_apprend_a_suivre_le_bon_expert():
+    """Couture : la base connaît une règle périmée (token suivant = token + 1) ; chaque expert, copie de la base, a
+    appris la nouvelle règle de sa moitié du vocabulaire. Les coutures, seules entraînées, font retrouver à l'ensemble
+    le niveau des experts routés, et les portes finales penchent vers l'expert de chaque moitié sans qu'on la leur dise."""
+    import copy
+
+    import torch.nn.functional as F
+
+    from trainer.couture import Stitched, gate_shares, train
+
+    torch.manual_seed(0)
+    half, length = 16, 16
+
+    def text(lang, n, step):  # moitié `lang` du vocabulaire ; token suivant = token + step
+        return lang * half + (torch.randint(0, half, (n, 1)) + step * torch.arange(length)) % half
+
+    def fit(model, batch):
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=1e-2)
+        for _ in range(80):
+            b = batch()
+            loss = model(b, labels=b).loss
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+        return model.eval()
+
+    def loss_of(model, b):
+        with torch.no_grad():
+            logits = model(b).logits[:, :-1]
+        return F.cross_entropy(logits.reshape(-1, 2 * half), b[:, 1:].reshape(-1)).item()
+
+    config = MiniMindConfig(vocab_size=2 * half, hidden_size=32, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2)
+    hub = fit(MiniMindForCausalLM(config), lambda: torch.cat([text(0, 16, 1), text(1, 16, 1)]))
+    experts = []
+    for lang, step in ((0, 3), (1, 5)):
+        expert = copy.deepcopy(hub).train()
+        expert.lm_head.weight.requires_grad_(False)  # même vocabulaire que la base : sa tête sait lire l'état de l'expert
+        experts.append(fit(expert, lambda lang=lang, step=step: text(lang, 32, step)))
+    model = Stitched([hub, *experts], every=1)
+    test = torch.cat([text(0, 64, 3), text(1, 64, 5)])
+    before = loss_of(model, test)
+    train(model, torch.cat([text(0, 800, 3), text(1, 800, 5)])[torch.randperm(1600)], "cpu", lr=1e-2)
+    after = loss_of(model, test)
+    assert loss_of(hub, test) > 5 and after < 0.05 and after < before / 5
+    groups = torch.arange(2).repeat_interleave(64).unsqueeze(1).expand(-1, length)
+    last = gate_shares(model, test, groups, "cpu")[2]  # [moitié, (base, expert 0, expert 1)]
+    assert last[0, 1] > last[0, 2] + 0.05 and last[1, 2] > last[1, 1] + 0.05
