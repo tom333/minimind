@@ -158,6 +158,7 @@ if __name__ == "__main__":
         model.eval()
         results, _ = score(model, tok, args.eval_count, args.device)
         model.train()
+        torch.cuda.empty_cache()  # le banc relit de longues suites sans cache : mémoire rendue avant l'entraînement
         cells = "  ".join(
             f"{lo_}-{hi_} {100 * g / max(n, 1):.0f} %"
             for (lo_, hi_), (g, _, n) in results.items()
