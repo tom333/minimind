@@ -117,6 +117,7 @@ if __name__ == "__main__":
         default="3,8",
         help="nombre d'instructions des programmes tirés (min,max)",
     )
+    parser.add_argument("--max_steps", type=int, default=40, help="étapes d'exécution au plus des programmes tirés (l'entraînement en a vu 40)")
     parser.add_argument("--max_hours", type=float, default=4.0)
     parser.add_argument("--max_updates", type=int, default=0)
     parser.add_argument(
@@ -178,7 +179,7 @@ if __name__ == "__main__":
         for _ in range(args.prompts):
             ex = None
             while ex is None:
-                ex = example(rng, rng.randint(lo, hi), 40)
+                ex = example(rng, rng.randint(lo, hi), args.max_steps)
             text, steps, prompt_text, truth = ex
             prompt = [tok.bos_token_id] + tok(
                 prompt_text, add_special_tokens=False
