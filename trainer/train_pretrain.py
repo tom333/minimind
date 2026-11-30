@@ -34,7 +34,9 @@ def sft_char_lengths(samples, cache_path):
     if os.path.exists(cache_path): return torch.from_numpy(np.load(cache_path))
     lengths = [sum(len(m.get('content') or '') + len(m.get('reasoning_content') or '') for m in conv)
                for batch in samples.iter(batch_size=10000) for conv in batch['conversations']]
-    np.save(cache_path, np.array(lengths, dtype=np.int32))
+    try:
+        np.save(cache_path, np.array(lengths, dtype=np.int32))
+    except OSError: pass  # dossier en lecture seule (jeu de données monté, Kaggle) : longueurs recalculées à chaque fois
     return torch.tensor(lengths)
 
 
