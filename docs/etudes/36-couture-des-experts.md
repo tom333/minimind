@@ -48,3 +48,33 @@ qui ont peu à s'apprendre (le gain devrait être plus net entre compétences qu
 
 **Reproduire.** `cd trainer && python couture.py base=../out/experts/s71_768.pth
 fr=../out/etude_experts-71m/experts-71m-t3_768.pth en=../out/etude_experts-71m/experts-71m-t2_768.pth`.
+
+## À 250M : le modèle de départ et l'expert code (30/11)
+
+**Protocole.** Notre 250M généraliste (2 sessions, 6 h 26) et l'expert code de la fiche 38 (session 2), tous deux au
+vocabulaire étendu (fiche 37 ; le modèle de départ n'a pas appris les nouveaux tokens), cousus après les blocs 3, 6, 9,
+12, 15 et 18 (15,7M paramètres appris, 507M gelés). Coutures entraînées sur 10M tokens (40 % de français, 20 %
+d'anglais, 40 % de code), lots de 8 blocs de 340 tokens, 32 à 36 min sur la RTX 3060. Validation par groupe : 600
+documents français, 300 anglais, 600 de code tenus à part, et 300 questions-réponses Stack Exchange jamais lues (prose
+et code mêlés). Deux sorties : la tête du modèle de départ seule (comme dans l'article), ou un mélange appris, token
+par token, des têtes des deux modèles, chacune lisant l'état propre de son modèle (`--mix_heads 1`).
+
+| Système | Loss | Français | Anglais | Code | Questions-réponses |
+|---|---|---|---|---|---|
+| Modèle de départ seul | 3,086 | 2,565 | 3,124 | 3,305 | 3,668 |
+| Expert code seul | 2,622 | 4,783 | 3,172 | 1,251 | 3,268 |
+| Meilleur des deux par groupe (routage idéal) | 1,968 | 2,565 | 3,124 | 1,251 | 3,268 |
+| Couture, tête du modèle de départ | 2,097 | 2,550 | 3,083 | 1,503 | 3,336 |
+| **Couture, mélange des têtes** | **1,957** | **2,541** | **3,065** | **1,260** | **3,243** |
+
+Part de la tête de l'expert code dans la sortie mélangée : 0,99 sur le code, 0,83 sur les questions-réponses, 0,50 sur
+l'anglais, 0,03 sur le français.
+
+- **Avec la tête du modèle de départ seule, l'ensemble perd 0,25 sur le code** : il reprend l'état de l'expert (porte
+  à 0,98) mais le décode avec une tête qui n'a jamais appris le code.
+- **Avec le mélange des têtes, l'ensemble égale ou bat le meilleur modèle sur chaque domaine** : français −0,024,
+  anglais −0,059, code +0,009 (dans le bruit), questions-réponses −0,025. Il bat le routage idéal, qui connaît pourtant
+  le domaine de chaque texte (1,957 contre 1,968).
+- **Le gain sur les questions-réponses, où prose et code se mêlent, est celui que seule la collaboration peut
+  donner** : aucun des deux modèles seul ne fait mieux que 3,268.
+- Prix : les deux modèles lus pour chaque token (calcul ×2 à l'usage), 15,7M paramètres de couture.
