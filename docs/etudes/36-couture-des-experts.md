@@ -66,6 +66,7 @@ par token, des têtes des deux modèles, chacune lisant l'état propre de son mo
 | Meilleur des deux par groupe (routage idéal) | 1,968 | 2,565 | 3,124 | 1,251 | 3,268 |
 | Couture, tête du modèle de départ | 2,097 | 2,550 | 3,083 | 1,503 | 3,336 |
 | **Couture, mélange des têtes** | **1,957** | **2,541** | **3,065** | **1,260** | **3,243** |
+| Témoin : mélange des têtes seul, sans couture (18 min) | 1,965 | 2,569 | 3,083 | 1,255 | 3,251 |
 
 Part de la tête de l'expert code dans la sortie mélangée : 0,99 sur le code, 0,83 sur les questions-réponses, 0,50 sur
 l'anglais, 0,03 sur le français.
@@ -78,3 +79,10 @@ l'anglais, 0,03 sur le français.
 - **Le gain sur les questions-réponses, où prose et code se mêlent, est celui que seule la collaboration peut
   donner** : aucun des deux modèles seul ne fait mieux que 3,268.
 - Prix : les deux modèles lus pour chaque token (calcul ×2 à l'usage), 15,7M paramètres de couture.
+- **Le témoin sans couture fait presque aussi bien** : l'essentiel du gain vient du choix, token par token, du modèle
+  qui écrit (déjà −0,017 sur les questions-réponses face au meilleur modèle seul). Les échanges d'états internes
+  n'ajoutent que −0,028 en français et −0,018 en anglais (deux fois le bruit), rien de mesurable sur le code (+0,005) ni
+  sur les questions-réponses (−0,008). Ce gain sur la prose peut venir de la capacité ajoutée (15,7M paramètres appris
+  sur ce mélange) plutôt que de l'expert code lui-même.
+- **Conclusion pratique** : à cette taille et avec 10M tokens d'entraînement des coutures, l'assemblage efficace est un
+  mélange appris des sorties des experts ; les coutures sont un supplément modeste, qui couple les modèles bloc à bloc.
