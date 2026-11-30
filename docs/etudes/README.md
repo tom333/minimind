@@ -56,6 +56,7 @@ au même titre que les autres.
 | [36](36-couture-des-experts.md) | Faire communiquer des experts : la couture | 71M : 2,878 contre 2,914 pour le routage ; 250M (départ + expert code, sorties mêlées) : égale ou bat le meilleur modèle sur chaque domaine, −0,025 sur les questions-réponses qui mêlent prose et code ; calcul ×2 à ×3 à l'usage | gain |
 | [37](37-vocabulaire-du-code-et-paquets.md) | Vocabulaire du code, entraînement par paquets | +31 tokens d'espaces : −24 % de tokens et −6,7 % de bits par octet sur le code ; paquets de 4 : rien à temps égal | gain / négatif |
 | [38](38-expert-code.md) | Un expert « code » à partir de notre 250M | 2,19 → 0,56 bit par octet sur du code jamais lu en deux sessions (SmolLM2 360M : 0,45) ; bibliothèques de référence −29 % ; anglais intact, français oublié | gain |
+| [39](39-expert-execution.md) | Un expert qui exécute les programmes de tête | traces générées et exécutées, sans enseignant : 92 % de 1 à 5 étapes, 70 % de 41 à 80 étapes (jamais vues) en une session de 4 h | gain |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
