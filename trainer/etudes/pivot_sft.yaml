@@ -1,0 +1,38 @@
+# Ajustement du pivot de l'assemblage à la conversation (30/11) : le 250M généraliste (2 sessions, 6 h 26), au
+# vocabulaire étendu, sur 137 253 conversations (corpus/sft_pivot.py) : 91 000 en français, les questions-réponses
+# humaines de Stack Exchange (développement) et OpenAssistant. Les conversations générées par d'autres modèles ne
+# servent qu'au format (décision du 30/11) ; les connaissances viendront des experts, mêlés au pivot (fiche 36).
+# Recette de la fiche 12 (Muon 0,002 + AdamW 1e-4), une passe, fenêtre de 1 024 tokens. Seules les réponses comptent.
+# Mesures : loss des réponses sur 500 conversations françaises et 500 questions Stack Exchange tenues à part, avant et
+# après ; réponses écrites à quelques questions. Coût cumulé du pivot : 6 h 26 + cet ajustement (~3 h 30).
+name: pivot-sft
+sampler: grid
+data_file: code/sft_pivot.jsonl
+tokenizer_subdir: code/tokenizer_fr65_16k_code
+from_subdir: experts
+base:
+  task: sft
+  system_prompts: fr_en
+  optimizer: muon
+  muon_lr: 0.002
+  learning_rate: 1e-4
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  epochs: 1
+  max_seq_len: 1024
+  batch_size: 8
+  accumulation_steps: 2
+  packing: 0
+  use_compile: 0
+  save_resume: 0
+  save_best: 1
+  eval_interval: 2000
+  log_interval: 200
+  seed: 42
+  hidden_size: 1024
+  num_hidden_layers: 18
+  from_weight: base-250m-s2-etendu
+  max_hours: 4.0
+space:
+  variante:
+    pivot: {}

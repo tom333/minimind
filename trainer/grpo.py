@@ -118,6 +118,8 @@ if __name__ == "__main__":
         help="nombre d'instructions des programmes tirés (min,max)",
     )
     parser.add_argument("--max_steps", type=int, default=40, help="étapes d'exécution au plus des programmes tirés (l'entraînement en a vu 40)")
+    parser.add_argument("--min_trace", type=int, default=0, help="ne garder que les programmes dont la trace a au moins N lignes (les plus durs)")
+    parser.add_argument("--first_bench", type=int, default=1, help="0 : pas de banc avant la première mise à jour")
     parser.add_argument("--max_hours", type=float, default=4.0)
     parser.add_argument("--max_updates", type=int, default=0)
     parser.add_argument(
@@ -170,7 +172,8 @@ if __name__ == "__main__":
     say(
         f"départ : {path} ; {args.prompts} programmes × {args.k} traces par mise à jour, taux {args.lr}, température {args.temperature}"
     )
-    bench(0)
+    if args.first_bench:
+        bench(0)
     start, update, eos = time.time(), 0, tok.eos_token_id
     while (time.time() - start) / 3600 < args.max_hours and (
         not args.max_updates or update < args.max_updates
@@ -179,7 +182,7 @@ if __name__ == "__main__":
         batch, rewards_all, kept = [], [], 0
         for _ in range(args.prompts):
             ex = None
-            while ex is None:
+            while ex is None or ex[1] < args.min_trace:
                 ex = example(rng, rng.randint(lo, hi), args.max_steps)
             text, steps, prompt_text, truth = ex
             prompt = [tok.bos_token_id] + tok(
