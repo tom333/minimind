@@ -22,7 +22,8 @@ DATASET="$USER_K/minimind-fr-en$([ "$CORPUS" = pretrain_fr65 ] || printf '%s' "-
 case "${1:-}" in
   donnees)
     mkdir -p "$BUILD/data" && find "$BUILD/data" -mindepth 1 -delete; mkdir -p "$BUILD/data/$(basename "$TOKENIZER")"
-    for f in train_rand2000.npy val_rand2000.npy val_rand2000.langs.json; do ln -f "$PWD/$DATA_DIR/$CORPUS.jsonl.$f" "$BUILD/data/"; done
+    if [ -n "${MINIMIND_KAGGLE_SFT_FILE:-}" ]; then ln -f "$PWD/$DATA_DIR/$MINIMIND_KAGGLE_SFT_FILE" "$BUILD/data/"   # conversations (ajustement)
+    else for f in train_rand2000.npy val_rand2000.npy val_rand2000.langs.json; do ln -f "$PWD/$DATA_DIR/$CORPUS.jsonl.$f" "$BUILD/data/"; done; fi
     cp -f "$TOKENIZER"/* "$BUILD/data/$(basename "$TOKENIZER")/"
     for f in ${MINIMIND_KAGGLE_EXTRA:-}; do ln -f "$(readlink -f "$f")" "$BUILD/data/$(basename "$f")"; done   # ex. poids de départ
     printf '{"title": "%s", "id": "%s", "licenses": [{"name": "other"}]}\n' "${DATASET#*/}" "$DATASET" > "$BUILD/data/dataset-metadata.json"
@@ -36,7 +37,7 @@ case "${1:-}" in
 import json, sys
 mode, name, args = sys.argv[1:4]
 config = {"mode": mode, "name": name, "args": args.split(), "ref": "experiments", "runs": json.loads(__import__("os").environ.get("MINIMIND_KAGGLE_RUNS", "[]")), "repo": "https://github.com/tom333/minimind",
-          "gpus": int(__import__("os").environ.get("MINIMIND_KAGGLE_GPUS", "1")), "max_hours": float(__import__("os").environ.get("MINIMIND_KAGGLE_HOURS", "11")), "mlflow_uri": "https://mlflow.tgu.ovh", "input": "/kaggle/input", "out": "/kaggle/working/out"}
+          "gpus": int(__import__("os").environ.get("MINIMIND_KAGGLE_GPUS", "1")), "sft_file": __import__("os").environ.get("MINIMIND_KAGGLE_SFT_FILE", ""), "max_hours": float(__import__("os").environ.get("MINIMIND_KAGGLE_HOURS", "11")), "mlflow_uri": "https://mlflow.tgu.ovh", "input": "/kaggle/input", "out": "/kaggle/working/out"}
 src = open("cloud/run.py").read().replace("__CONFIG__", repr(config))
 open("$BUILD/kernel/run.py", "w").write(src)
 meta = {"id": "$KERNEL", "title": "$(basename $KERNEL)", "code_file": "run.py", "language": "python", "kernel_type": "script",

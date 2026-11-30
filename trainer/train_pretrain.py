@@ -557,7 +557,10 @@ if __name__ == "__main__":
             sizes = [args.patch_size * args.batch_size] * patch_steps + [args.batch_size] * (total_steps - patch_steps)
             batch_sampler = [b.tolist() for b in torch.tensor(indices[:sum(sizes)]).split(sizes)][skip:]
         if args.task == 'sft':  # batches triés par longueur + padding dynamique (pas de reprise au milieu d'une epoch)
-            loader = DataLoader(train_ds, batch_sampler=bucketed_batches(sft_lengths, args.batch_size, args.seed + epoch), collate_fn=collate_sft, num_workers=args.num_workers, pin_memory=True)
+            batches = bucketed_batches(sft_lengths, args.batch_size, args.seed + epoch)  # même liste sur chaque carte (même graine)
+            if world_size > 1:  # mode distribué : un lot sur world_size par carte, autant de lots chacune (sinon une carte attend l'autre à la fin)
+                batches = batches[: len(batches) // world_size * world_size][dist.get_rank()::world_size]
+            loader = DataLoader(train_ds, batch_sampler=batches, collate_fn=collate_sft, num_workers=args.num_workers, pin_memory=True)
         else:
             loader = DataLoader(train_ds, batch_sampler=batch_sampler, num_workers=args.num_workers, pin_memory=True)
         if skip > 0: 

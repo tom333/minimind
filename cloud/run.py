@@ -68,13 +68,15 @@ if not cuda_ok(python):
 
 # 4. les données (entraînement seulement) : tokens en cache (.npy), étiquettes de langue et tokenizer
 if CONFIG["mode"] in ("train", "paralleles"):
-    caches = glob.glob(f"{INPUT}/**/*.train_rand2000.npy", recursive=True)
+    # ajustement (--task sft) : un fichier de conversations (CONFIG["sft_file"]) au lieu de tokens en cache
+    sft_file = CONFIG.get("sft_file", "")
+    caches = glob.glob(f"{INPUT}/**/{sft_file}" if sft_file else f"{INPUT}/**/*.train_rand2000.npy", recursive=True)
     # le code décompressé contient le tokenizer d'origine de MiniMind (6 400 tokens) dans model/ : ce n'est pas le nôtre
     tokenizers = [t for t in glob.glob(f"{INPUT}/**/tokenizer.json", recursive=True) if not any(t.startswith(tree + "/") for tree in trees)]
     if not caches or not tokenizers:
         sh(f"find {INPUT} -maxdepth 4 | head -50", check=False)
         sys.exit(f"Données introuvables dans {INPUT} : ont-elles été envoyées ?")
-    data_path = caches[0][: -len(".train_rand2000.npy")]
+    data_path = caches[0] if sft_file else caches[0][: -len(".train_rand2000.npy")]
     tokenizer_path = os.path.dirname(tokenizers[0])
     print("données :", data_path, "| tokenizer :", tokenizer_path, flush=True)
 

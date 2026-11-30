@@ -101,3 +101,29 @@ def test_entrainement_par_paquets(corpus, tmp_path):
     assert "8 pas par paquets (8192 tokens, lots de 16 séquences), puis 15 pas token par token (3840 tokens)" in out
     vals = {int(s): float(v) for s, v in re.findall(r"step (\d+): val_loss ([\d.]+)", out)}
     assert sorted(losses) == list(range(1, 24)) and sorted(vals) == [8, 16, 23] and val < vals[8] - 0.2
+
+
+def test_ajustement_distribue_deux_processus(tmp_path):
+    """Ajustement sur conversations (--task sft) avec deux processus : chacun prend un lot sur deux, autant de lots
+    chacun (sinon un processus attendrait l'autre à la fin) ; l'époque compte la moitié des lots et va au bout."""
+    import json
+    import random
+    import subprocess
+    import sys
+
+    from conftest import ROOT, WORDS
+
+    rng, data = random.Random(0), tmp_path / "conv.jsonl"
+    with open(data, "w", encoding="utf-8") as f:
+        for _ in range(60):
+            question, answer = (" ".join(rng.choice(WORDS) for _ in range(rng.randint(5, 20))) for _ in range(2))
+            f.write(json.dumps({"conversations": [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]}) + "\n")
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1", HF_DATASETS_CACHE=str(tmp_path / "hf"), PYTHONPATH=ROOT)
+    cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc_per_node", "2", "train_pretrain.py",
+           "--task", "sft", "--device", "cpu", "--dtype", "float32", "--data_path", str(data), "--tokenizer_path", "../model",
+           "--packing", "0", "--max_seq_len", "64", "--epochs", "1", "--eval_interval", "100", "--val_docs", "20",
+           "--batch_size", "2", "--hidden_size", "64", "--num_hidden_layers", "2", "--use_compile", "0", "--optimizer", "muon",
+           "--num_workers", "0", "--log_interval", "1", "--save_resume", "0", "--save_dir", str(tmp_path / "d"), "--save_weight", "d"]
+    run = subprocess.run(cmd, cwd=os.path.join(ROOT, "trainer"), env=env, capture_output=True, text=True, timeout=600)
+    assert run.returncode == 0, run.stdout[-1500:] + run.stderr[-1500:]
+    assert "(10/10)" in run.stdout and "(11/" not in run.stdout, run.stdout[-1500:]  # 40 conversations, lots de 2, 2 processus
