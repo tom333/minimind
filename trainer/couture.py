@@ -80,7 +80,7 @@ class Stitched(nn.Module):
         self.mix = nn.Linear(self.config.hidden_size, len(models)) if mix_heads else None
         if self.mix is not None:
             nn.init.zeros_(self.mix.weight), nn.init.zeros_(self.mix.bias)
-        after = range(self.config.num_hidden_layers, 0, -every)  # du dernier bloc au premier : experts → base, puis base → experts, …
+        after = range(self.config.num_hidden_layers, 0, -every) if every else []  # du dernier bloc au premier : experts → base, puis base → experts, … (0 : aucune couture)
         self.stitches = nn.ModuleDict(
             {str(j): Stitch(self.config.hidden_size, len(models) - 1, into_hub=k % 2 == 0) for k, j in enumerate(after)}
         )
@@ -153,7 +153,7 @@ if __name__ == "__main__":
     parser.add_argument("--max_tokens", default=10_000_000, type=int, help="tokens lus pour entraîner les coutures, en blocs tirés au hasard dans tout le corpus")
     parser.add_argument("--batch_size", default=32, type=int)
     parser.add_argument("--learning_rate", default=3e-4, type=float)
-    parser.add_argument("--every", default=2, type=int, help="une couture tous les N blocs")
+    parser.add_argument("--every", default=2, type=int, help="une couture tous les N blocs ; 0 : aucune (avec --mix_heads 1, seul le mélange des sorties apprend)")
     parser.add_argument("--mix_heads", default=0, type=int, help="1 : la sortie mêle les têtes de tous les modèles (porte apprise par token)")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
