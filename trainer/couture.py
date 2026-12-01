@@ -101,7 +101,7 @@ class Stitched(nn.Module):
         logits = hub.lm_head(hub.model.norm(states[0]))
         if self.mix is not None:  # log du mélange des probabilités : log Σ g_i p_i
             heads = [logits] + [m.lm_head(m.model.norm(h)) for m, h in zip(self.models[1:], own)]
-            g = self.mix(F.rms_norm(states[0], (states[0].size(-1),))).float().log_softmax(-1)
+            g = self.mix(hub.model.norm(states[0])).float().log_softmax(-1)  # état final de la base, tel que sa tête le lit
             logits = torch.logsumexp(torch.stack([h.float().log_softmax(-1) for h in heads], -1) + g.unsqueeze(-2), -1)
             gates[last + 1] = g.exp().unsqueeze(-2)  # [lot, longueur, 1, modèles], comme les portes des coutures
         return SimpleNamespace(logits=logits, gates=gates)
@@ -155,6 +155,7 @@ if __name__ == "__main__":
     parser.add_argument("--learning_rate", default=3e-4, type=float)
     parser.add_argument("--every", default=2, type=int, help="une couture tous les N blocs ; 0 : aucune (avec --mix_heads 1, seul le mélange des sorties apprend)")
     parser.add_argument("--mix_heads", default=0, type=int, help="1 : la sortie mêle les têtes de tous les modèles (porte apprise par token)")
+    parser.add_argument("--save", default="", help="fichier où sauver les paramètres appris (coutures, mélange des têtes)")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
 
@@ -192,6 +193,8 @@ if __name__ == "__main__":
     start = time.time()
     train(stitched, blocks, args.device, args.batch_size, args.learning_rate)
     print(f"coutures entraînées sur {blocks.numel() / 1e6:.1f}M tokens en {(time.time() - start) / 60:.1f} min")
+    if args.save:
+        torch.save({k: v.cpu() for k, v in stitched.state_dict().items() if not k.startswith("models.")}, args.save)
     measure("couture après entraînement", stitched)
 
     for j, shares in sorted(gate_shares(stitched, val_blocks, val_groups, args.device).items()):

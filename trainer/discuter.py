@@ -45,6 +45,33 @@ def answer(model, tok, question, max_new, device, penalty=1.2):
     return tok.decode(out)
 
 
+@torch.no_grad()
+def answer_mix(models, mix, tok, question, max_new, device, penalty=1.2):
+    """Réponse de l'assemblage (fiche 36, mélange des sorties) : chaque modèle lit le texte avec son propre cache, et
+    la porte, qui lit l'état final du pivot (premier modèle), mêle leurs distributions token par token. Rend aussi la
+    part des tokens écrits principalement par chaque modèle."""
+    prompt = tok.apply_chat_template([{"role": "user", "content": question}], tokenize=False, add_generation_prompt=True)
+    ids = tok(prompt, add_special_tokens=False).input_ids
+    x, out, caches, writers = torch.tensor([ids], device=device), [], [None] * len(models), []
+    for _ in range(max_new):
+        logps, hub = [], None
+        for i, m in enumerate(models):
+            h, caches[i], _ = m.model(x, past_key_values=caches[i], use_cache=True)
+            hub = h[:, -1] if i == 0 else hub
+            logps.append(m.lm_head(h[:, -1]).float().log_softmax(-1))
+        g = mix(hub).float().log_softmax(-1)
+        logits = torch.logsumexp(torch.stack(logps, -1) + g.unsqueeze(-2), -1)[0]
+        seen = torch.tensor(sorted(set(ids + out)), device=device)
+        logits[seen] = torch.where(logits[seen] > 0, logits[seen] / penalty, logits[seen] * penalty)
+        nxt = int(logits.argmax())
+        if nxt == tok.eos_token_id:
+            break
+        out.append(nxt)
+        writers.append(int(g.argmax()))
+        x = torch.tensor([[nxt]], device=device)
+    return tok.decode(out), [writers.count(i) / max(len(writers), 1) for i in range(len(models))]
+
+
 if __name__ == "__main__":
     from transformers import AutoTokenizer
 
@@ -56,6 +83,8 @@ if __name__ == "__main__":
     parser.add_argument("questions", nargs="+")
     parser.add_argument("--max_new", type=int, default=160)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--experts", default="", help="assemblage : nom=poids.pth@fiche.json,… (le premier argument est le pivot)")
+    parser.add_argument("--mix", default="", help="paramètres appris de l'assemblage (trainer/couture.py --save)")
     args = parser.parse_args()
     path, _, fiche = args.weights.partition("@")
     meta = json.load(open(fiche))
@@ -67,7 +96,22 @@ if __name__ == "__main__":
     )
     model.load_state_dict(load_weights(path))
     model = model.to(args.device).eval()
-    for q in args.questions:
-        print(
-            f"\n### {q}\n{answer(model, tok, q, args.max_new, args.device)}", flush=True
-        )
+    if args.experts:
+        names, models = ["pivot"], [model]
+        for spec in args.experts.split(","):
+            name, p = spec.split("=", 1)
+            p, _, f = p.partition("@")
+            m = MiniMindForCausalLM(MiniMindConfig(vocab_size=len(tok), **json.load(open(f)).get("config", {})))
+            m.load_state_dict(load_weights(p))
+            names.append(name)
+            models.append(m.to(args.device).eval())
+        state = torch.load(args.mix, map_location="cpu")
+        mix = torch.nn.Linear(state["mix.weight"].size(1), state["mix.weight"].size(0)).to(args.device)
+        mix.load_state_dict({"weight": state["mix.weight"], "bias": state["mix.bias"]})
+        for q in args.questions:
+            text, shares = answer_mix(models, mix, tok, q, args.max_new, args.device)
+            parts = ", ".join(f"{n} {100 * s:.0f} %" for n, s in zip(names, shares))
+            print(f"\n### {q}\n[tokens écrits surtout par : {parts}]\n{text}", flush=True)
+    else:
+        for q in args.questions:
+            print(f"\n### {q}\n{answer(model, tok, q, args.max_new, args.device)}", flush=True)
