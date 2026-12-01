@@ -93,6 +93,6 @@ Banc pendant le second essai (glouton, 30 programmes par case, ±9 points) :
 | 160 | 90 | 97 | 77 | 83 | 60 |
 | 240 | 93 | 97 | 80 | 80 | 60 |
 
-**Aucun gain mesurable en 240 mises à jour** (3 840 traces). Le banc complet du modèle renforcé (100 programmes par
+**Aucun gain mesurable en 240 mises à jour** (960 programmes, 15 360 traces). Le banc complet du modèle renforcé (100 programmes par
 case) reste à passer. Pistes si l'on reprend : plus de mises à jour, programmes encore plus longs (au-delà de 40
 étapes, là où l'expert se trompe le plus), taux plus élevé.
