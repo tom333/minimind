@@ -58,6 +58,7 @@ au même titre que les autres.
 | [38](38-expert-code.md) | Un expert « code » à partir de notre 250M | 2,19 → 0,56 bit par octet sur du code jamais lu en deux sessions (SmolLM2 360M : 0,45) ; bibliothèques de référence −29 % ; anglais intact, français oublié | gain |
 | [39](39-expert-execution.md) | Un expert qui exécute les programmes de tête | traces générées et exécutées, sans enseignant : 92 % de 1 à 5 étapes, 70 % de 41 à 80 étapes (jamais vues) en une session de 4 h ; renforcement (GRPO) : rien de mesurable en 240 mises à jour | gain |
 | [40](40-pivot-conversation.md) | Le pivot apprend à converser | format du dialogue appris (−1,48 de loss des réponses en français, −0,68 sur Stack Exchange), mais le fond est faux presque partout à 250M | gain partiel |
+| [41](41-passer-la-main.md) | Le pivot passe la main à l'expert | conversations d'appel générées par programme : programmes donnés en français, 0 % → 24 % (pivot seul) → **72 %** (assemblage, l'expert exécution écrit la trace) | gain |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
