@@ -177,7 +177,7 @@ if __name__ == "__main__":
     val_blocks, val_groups, group_names = _val_tokens_and_sources(args.data_path, langs)
 
     def measure(name, model):
-        m = detailed_eval(model, args.device, data=args.data_path, doc_groups=langs)
+        m = detailed_eval(model, args.device, batch_size=args.batch_size, data=args.data_path, doc_groups=langs)  # lots de la taille de l'entraînement : trois têtes de sortie tiennent en mémoire
         print(f"{name} : loss {m['val_loss']:.3f}  " + "  ".join(f"{g} {m[f'loss_src_{g}']:.3f}" for g in group_names), flush=True)
         return m
 
@@ -197,7 +197,7 @@ if __name__ == "__main__":
         torch.save({k: v.cpu() for k, v in stitched.state_dict().items() if not k.startswith("models.")}, args.save)
     measure("couture après entraînement", stitched)
 
-    for j, shares in sorted(gate_shares(stitched, val_blocks, val_groups, args.device).items()):
+    for j, shares in sorted(gate_shares(stitched, val_blocks, val_groups, args.device, args.batch_size).items()):
         into_hub = str(j) not in stitched.stitches or stitched.stitches[str(j)].into_hub  # au-delà du dernier bloc : le mélange des têtes
         kind = ("sortie, part de la tête de chaque modèle" if str(j) not in stitched.stitches else
                 "experts → base, part de chaque modèle dans l'état de la base" if into_hub else "base → experts, part de la base dans l'état de chaque expert")
