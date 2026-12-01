@@ -48,3 +48,35 @@ très régulier) ; cinq questions seulement pour le jugement qualitatif.
 
 **Reproduire.** `python -m corpus.sft_pivot` ; étude `pivot_sft.yaml` ou noyau Kaggle (`MINIMIND_KAGGLE_SFT_FILE=sft_pivot.jsonl`) ;
 `trainer/eval_reponses.py` ; `trainer/discuter.py poids.pth@fiche.json "question"`.
+
+## Complément : les experts branchés dans la conversation (01/12)
+
+Assemblage par mélange des sorties (fiche 36, `--every 0 --mix_heads 1`) : le pivot conversationnel, l'expert code
+(fiche 38) et l'expert exécution (fiche 39), 761M paramètres gelés ; seule la porte apprend (25 min, 10M tokens d'un
+mélange de conversations au gabarit de dialogue, de code, de traces et de prose). La porte lit l'état final du pivot.
+
+Loss par token par domaine (blocs de 340 tokens, plus bas = mieux) :
+
+| Domaine | Pivot seul | Expert code seul | Expert exécution seul | Meilleur des trois | **Assemblage** |
+|---|---|---|---|---|---|
+| Conversations françaises | 2,201 | 3,428 | 3,477 | 2,201 | **2,035** |
+| Questions-réponses Stack Exchange | 3,423 | 3,403 | 4,010 | 3,403 | **3,136** |
+| Code | 2,743 | 1,252 | 1,873 | 1,252 | 1,277 |
+| Traces d'exécution | 2,371 | 1,876 | 0,545 | 0,545 | 0,570 |
+| Prose française | 3,885 | 4,753 | 4,879 | 3,885 | **3,756** |
+
+Part de chaque tête dans la sortie : sur du code brut, l'expert code 0,83 ; sur les traces, l'expert exécution 0,94 ;
+sur les conversations Stack Exchange, le pivot 0,50 et l'expert code 0,44 ; sur les conversations françaises, le pivot
+0,80. Loss des seules réponses (200 conversations tenues à part) : françaises 1,204 → 1,199 (bruit), Stack Exchange
+2,981 → **2,905**.
+
+En génération (décodage glouton), le pivot écrit 81 à 100 % des tokens, même dans les réponses en code : le code des
+conversations (blocs Markdown, commentaires en français) ressemble plus à ce que le pivot a appris qu'au code brut de
+l'expert. Une question d'exécution posée en français (« que renvoie f(3) ? ») n'appelle pas l'expert exécution, qui ne
+reconnaît que le format de ses traces. Les réponses restent pauvres sur le fond.
+
+- **Les experts aident dans la conversation** : −0,17 à −0,27 de loss sur les conversations face au meilleur modèle
+  seul, −0,08 sur les seules réponses techniques ; aucune perte sur leurs domaines (+0,025).
+- **Mais ils n'écrivent que dans leur format** : pour qu'un expert serve dans le dialogue, il faut que le pivot lui
+  passe la main dans ce format (écrire le programme et « # exécution de … », puis lire la valeur rendue). C'est la
+  couche agentique : un protocole d'appel des experts, appris sur des conversations générées par programme.
