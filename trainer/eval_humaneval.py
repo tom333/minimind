@@ -1,0 +1,140 @@
+"""
+HumanEval+ (EvalPlus : 164 fonctions à compléter, tests renforcés), le banc public de référence pour situer un modèle
+de code. Le modèle reçoit la signature et la docstring, écrit le corps en décodage glouton, coupé aux marques habituelles
+(nouvelle fonction, classe, code de premier niveau) ; le programme complété et ses tests s'exécutent dans le bac à sable
+(trainer/bac_a_sable.py). Note : pass@1, part des problèmes dont tous les tests passent. Plus haut = mieux.
+
+Usage : cd trainer && python eval_humaneval.py nom=poids.pth@fiche.json nom2=hf:dépôt … [--device cpu] [--limit 0]
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import torch
+
+from trainer.bac_a_sable import run_programs
+
+DATA = os.path.join(
+    os.path.dirname(__file__), "..", "dataset", "bancs", "humanevalplus.jsonl"
+)
+STOPS = [
+    "\ndef ",
+    "\nclass ",
+    "\nif __name__",
+    "\nprint(",
+    "\n#",
+    "\n@",
+    "\n```",
+    "\nassert ",
+]
+
+
+def cut(text):
+    """La complétion jusqu'à la première marque d'arrêt (le corps de la fonction seulement)."""
+    ends = [text.find(s) for s in STOPS if s in text]
+    return text[: min(ends)] if ends else text
+
+
+@torch.no_grad()
+def complete(model, tok, prompt, max_new, device, bos=True):
+    """Complétion gloutonne avec cache, arrêtée dès qu'une marque d'arrêt apparaît."""
+    ids = ([tok.bos_token_id] if bos and tok.bos_token_id is not None else []) + tok(
+        prompt, add_special_tokens=False
+    ).input_ids
+    res, out = model(torch.tensor([ids], device=device), use_cache=True), []
+    for i in range(max_new):
+        nxt = int(res.logits[0, -1].argmax())
+        if nxt == tok.eos_token_id:
+            break
+        out.append(nxt)
+        if i % 8 == 7 and any(s in tok.decode(out) for s in STOPS):
+            break
+        res = model(
+            torch.tensor([[nxt]], device=device),
+            past_key_values=res.past_key_values,
+            use_cache=True,
+        )
+    return cut(tok.decode(out))
+
+
+if __name__ == "__main__":
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
+    from trainer.eval_experts import load_weights
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "models", nargs="+", help="nom=poids.pth@fiche.json ou nom=hf:dépôt"
+    )
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--max_new", type=int, default=384)
+    parser.add_argument(
+        "--limit", type=int, default=0, help="nombre de problèmes (0 = les 164)"
+    )
+    parser.add_argument("--threads", type=int, default=8)
+    args = parser.parse_args()
+    torch.set_num_threads(args.threads)
+    problems = [json.loads(line) for line in open(DATA)]
+    problems = problems[: args.limit] if args.limit else problems
+    for spec in args.models:
+        name, path = spec.split("=", 1)
+        start = time.time()
+        if path.startswith("hf:"):
+            tok = AutoTokenizer.from_pretrained(path[3:])
+            model = (
+                AutoModelForCausalLM.from_pretrained(path[3:], dtype=torch.float32)
+                .to(args.device)
+                .eval()
+            )
+            bos = False
+        else:
+            path, _, fiche = path.partition("@")
+            meta = json.load(open(fiche))
+            tok = AutoTokenizer.from_pretrained(
+                os.path.join(
+                    os.path.dirname(__file__), "..", "dataset", meta["tokenizer"]
+                )
+            )
+            model = MiniMindForCausalLM(
+                MiniMindConfig(vocab_size=len(tok), **meta.get("config", {}))
+            )
+            model.load_state_dict(load_weights(path))
+            model = model.to(args.device).eval()
+            bos = True
+        completions = [
+            complete(model, tok, p["prompt"], args.max_new, args.device, bos)
+            for p in problems
+        ]
+        programs = [
+            p["prompt"] + c + "\n\n" + p["test"] + f"\ncheck({p['entry_point']})\n"
+            for p, c in zip(problems, completions)
+        ]
+        passed = run_programs(programs)
+        out = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "out",
+            "evals",
+            f"humanevalplus_{name}.jsonl",
+        )
+        with open(out, "w", encoding="utf-8") as f:
+            for p, c, ok in zip(problems, completions, passed):
+                f.write(
+                    json.dumps(
+                        {"task_id": p["task_id"], "completion": c, "passed": ok},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+        print(
+            f"{name} : HumanEval+ pass@1 {100 * sum(passed) / len(passed):.1f} % ({sum(passed)}/{len(passed)}) "
+            f"en {(time.time() - start) / 60:.0f} min",
+            flush=True,
+        )
+        del model

@@ -84,3 +84,34 @@ def run(items):
             check=True,
         )
     return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+PROGRAMS = r'''
+import json, subprocess, sys
+out = []
+for program in json.load(open("/w/programs.json")):
+    try:
+        run = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=TIMEOUT)
+        out.append(run.returncode == 0)
+    except subprocess.TimeoutExpired:
+        out.append(False)
+print(json.dumps(out))
+'''
+
+
+def run_programs(programs, timeout=20):
+    """Programmes complets (code + tests) exécutés dans le bac à sable : True si le programme se termine sans erreur
+    (bancs publics comme HumanEval+, dont les tests sont des programmes). Mémoire portée à 1 Go (numpy, gros tests)."""
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "programs.json"), "w") as f:
+            json.dump(programs, f)
+        with open(os.path.join(folder, "runner.py"), "w") as f:
+            f.write(PROGRAMS.replace("TIMEOUT", str(timeout)))
+        os.chmod(folder, 0o755)
+        out = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "--memory", "1g", "--cpus", "2",
+             "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+             "-v", f"{folder}:/w:ro", "--entrypoint", "python", IMAGE, "-I", "/w/runner.py"],
+            capture_output=True, text=True, timeout=120 + (timeout + 2) * len(programs), check=True,
+        )
+    return json.loads(out.stdout.strip().splitlines()[-1])
