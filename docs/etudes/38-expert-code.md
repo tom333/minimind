@@ -62,3 +62,20 @@ de code généré qui s'exécute.
 **Reproduire.** Études `expert_code_250m.yaml` et `expert_code_250m_s2.yaml` ; `python -m corpus.espaces`,
 `python -m corpus.pratiques --tokenizer dataset/code/tokenizer_fr65_16k_code --out dataset/code/pratiques_etendu.jsonl`,
 `python -m corpus.bibliotheques` ; mesures `MINIMIND_SEQ=2048 MINIMIND_TEST_DIR=../dataset/code/test python eval_cross.py`.
+
+## Complément du 30/11 : ajustement de l'expert aux principes de conception
+
+L'expert de la session 2 a été ajusté sur 24 624 questions-réponses humaines de Software Engineering Stack Exchange
+(`corpus/principes.py`, étude `expert_code_250m_sft.yaml` : recette de la fiche 12, Muon 0,002 + AdamW 1e-4, deux
+passes, 1 h 27 sur la RTX 3060).
+
+| Mesure | Expert, session 2 | Après ajustement |
+|---|---|---|
+| Loss des réponses, 500 questions tenues à part | 3,160 | **2,898** |
+| Code GitHub jamais lu (bits par octet) | **0,564** | 0,949 |
+| Code étiqueté | **0,545** | 0,933 |
+| Bibliothèques | **0,625** | 1,191 |
+
+L'expert apprend à répondre mais oublie le code (+68 % de bits par octet) : la recette d'ajustement d'un généraliste
+écrase ce qui fait la valeur d'un expert. L'ajusté n'est pas retenu ; la conversation est confiée au pivot de
+l'assemblage (fiche 40), et l'expert garde son code intact.

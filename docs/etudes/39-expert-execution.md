@@ -71,3 +71,28 @@ pas de fonctions imbriquées, pas de récursion, entiers petits) ; la note ne po
 **Reproduire.** `python -m corpus.execution --tokens 60000000 --code_share 0.25` ; session Kaggle (`scripts/kaggle.sh`,
 `MINIMIND_KAGGLE_CORPUS=execution`, départ `base-250m-s2-etendu`) ; `cd trainer && python eval_execution.py
 expert-exec=../out/experts/expert-exec_1024.pth@../out/experts/fiche_250m_code.json --count 60 --samples 8`.
+
+## Complément du 30/11 : premier renforcement (GRPO)
+
+`trainer/grpo.py` : pour chaque programme généré, 16 traces tirées (température 1) ; récompense 1 si la valeur rendue
+est juste ; avantage = écart à la moyenne du groupe, divisé par l'écart type ; un groupe tout juste ou tout faux est
+sauté ; une mise à jour par tirage, AdamW 3e-6, sans pénalité de divergence. Prérequis vérifié : « au moins un juste
+sur 8 » dépasse un essai unique de 5 à 13 points.
+
+- *Premier essai* (programmes de 4 à 9 instructions) : trop de programmes faciles, souvent 0 à 1 groupe utile sur 4 ;
+  arrêté après 60 mises à jour, banc inchangé.
+- *Second essai* (traces d'au moins 15 étapes) : 2 à 3 groupes utiles sur 4, ~24 s par mise à jour ; arrêté au pas 240
+  (1 h 52) pour libérer la carte.
+
+Banc pendant le second essai (glouton, 30 programmes par case, ±9 points) :
+
+| Mises à jour | 1-5 | 6-10 | 11-20 | 21-40 | 41-80 |
+|---|---|---|---|---|---|
+| 0 | 90 | 90 | 87 | 80 | 67 |
+| 80 | 93 | 93 | 77 | 80 | 63 |
+| 160 | 90 | 97 | 77 | 83 | 60 |
+| 240 | 93 | 97 | 80 | 80 | 60 |
+
+**Aucun gain mesurable en 240 mises à jour** (3 840 traces). Le banc complet du modèle renforcé (100 programmes par
+case) reste à passer. Pistes si l'on reprend : plus de mises à jour, programmes encore plus longs (au-delà de 40
+étapes, là où l'expert se trompe le plus), taux plus élevé.
