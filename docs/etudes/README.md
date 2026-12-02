@@ -60,7 +60,7 @@ au même titre que les autres.
 | [40](40-pivot-conversation.md) | Le pivot apprend à converser | format du dialogue appris (−1,48 de loss des réponses en français, −0,68 sur Stack Exchange), mais le fond est faux presque partout à 250M | gain partiel |
 | [41](41-passer-la-main.md) | Le pivot passe la main à l'expert | conversations d'appel générées par programme : programmes donnés en français, 0 % → 24 % (pivot seul) → **72 %** (assemblage, l'expert exécution écrit la trace) | gain |
 | [42](42-passer-la-main-au-code.md) | Passer la main à l'expert code | le pivot récite les familles apprises (100 % vues, 0 % nouvelles) ; l'expert code, même dans son format, n'écrit presque aucune fonction juste (2 %, 0 %) : rien à transmettre | négatif |
-| [43](43-expert-code-python-edu.md) | L'expert code nourri à Python-edu | banc HumanEval+ étalonné (SmolLM2-360M 9,8 %, Qwen2.5-Coder-0.5B 19,5 %) ; une session Colab L4 de 180M tokens (8,2 unités) : perte −27 % sur du code jamais lu, HumanEval+ 1,2 % → 4,9 % (p = 0,11) | gain à confirmer |
+| [43](43-expert-code-python-edu.md) | L'expert code nourri à Python-edu | banc HumanEval+ étalonné (SmolLM2-360M 9,8 %, Qwen2.5-Coder-0.5B 19,5 %) ; une session Colab L4 de 180M tokens (8,2 unités) : perte −27 % sur du code jamais lu, HumanEval+ 1,2 % → 4,9 % (p = 0,11) ; le modèle complet n'en profite presque pas (0,6 % → 1,8 %) : la porte laisse 47 % du poids aux modèles moins bons en code | gain de l'expert, pas du système |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 

@@ -38,12 +38,35 @@ Exemple gagné (`is_prime`) : cas 0, 1 et 2, nombres pairs, diviseurs impairs ju
 
 Notre généraliste 250M, mesuré sur le même banc : 0,0 %.
 
+### Le modèle complet
+
+L'assemblage retenu (fiche 41 : pivot, expert code, expert exécution, sorties mêlées par la porte apprise), avec
+l'ancien puis le nouvel expert code branché à la place, porte non réentraînée (RTX 3060) :
+
+| Banc (plus haut = mieux) | Ancien expert code | Nouvel expert code | Repère |
+|---|---|---|---|
+| HumanEval+ | 0,6 % (1/164) | **1,8 %** (3/164) | expert code seul : 1,2 % → 4,9 % |
+| Demandes de fonctions en français, assemblage retenu | 3 % vues, 5 % nouvelles (fiche 42) | 10 % vues, 5 % nouvelles | — |
+| Idem, pivot ajusté à l'appel au code (fiche 42) | 65 % vues, 5 % nouvelles | 88 % vues, 5 % nouvelles | familles vues : apprises par cœur |
+| Programmes exécutés de tête (50 questions) | 72 % (fiche 41) | 68 % | ±7 points de bruit |
+
+Le modèle complet perd 6 des 8 problèmes que l'expert réussit seul. Sur `is_prime`, il commence comme l'expert puis
+dérive vers une suite de `if n <= 5: return True`. Diagnostic en lecture forcée des 164 solutions de référence (12 280
+tokens) : la porte donne au code expert 53 % du poids, 35 % à l'expert exécution et 12 % au pivot, deux modèles bien
+moins bons sur ce code (perte 1,73 et 1,80 nats/token contre 0,67 pour le nouvel expert). Le mélange perd ainsi
+0,20 nats/token sur l'expert seul (0,872 contre 0,668), et une bonne partie du progrès de l'expert (−0,38) se perd en route :
+le mélange ne gagne que 0,27 (1,146 → 0,872).
+
 ## Conclusion
 
 - **Premier mouvement de l'expert sur le banc public** : ×4 en une session (1,2 % → 4,9 %), cohérent avec la perte, qui
   baisse de 27 % sur du code jamais lu, et à moitié chemin de SmolLM2-360M.
 - **Pas encore une preuve** : sur 164 problèmes, 2 → 8 reste dans la zone du hasard (p = 0,11). La perte, elle, est un
   signal solide ; les sessions suivantes diront si HumanEval+ suit.
+- **Le modèle complet n'en profite presque pas** : 0,6 % → 1,8 % sur HumanEval+, et toujours 5 % sur les familles
+  de fonctions nouvelles en français. La porte, apprise avec l'ancien expert et qui ne lit que l'état du pivot, laisse
+  47 % du poids aux modèles moins bons sur le code. Prochaine étape : réapprendre la porte avec le nouvel expert, ou
+  passer la main à l'expert en entier pour le corps de la fonction (bascule plutôt que mélange).
 - **Le budget le permet** : 180M tokens lus sur 2 010M ; le solde (69,85 unités) couvre ~8 sessions de ce type,
   ~1,6 milliard de tokens au total. C'est 7 fois moins que la recette de la communauté (12 milliards) : la courbe des
   sessions dira où l'on plafonne.
@@ -56,4 +79,6 @@ float32, « après » sur GPU en bfloat16 (écart négligeable devant 0,36).
 --warmup_ratio 0.02 --weight_decay 0.1 --max_seq_len 2048 --batch_size 5 --accumulation_steps 2 --max_tokens 180000000
 --packing 1 --use_compile 1 --seed 47 --hidden_size 1024 --num_hidden_layers 18 --from_dir auto
 --from_weight expert-code-250m-s2-t0"` ; banc : `cd trainer && python eval_humaneval.py
-expert-code-edu-s1=../out/experts/expert-code-edu-s1_1024.pth@../out/experts/fiche_250m_code.json` (Docker requis).
+expert-code-edu-s1=../out/experts/expert-code-edu-s1_1024.pth@../out/experts/fiche_250m_code.json` (Docker requis) ;
+modèle complet : même commande avec `complet=../out/assemblage/pivot-appel_1024.pth@fiche --experts code=…,exec=…
+--mix ../out/assemblage/mix_appel.pth --device cuda`.
