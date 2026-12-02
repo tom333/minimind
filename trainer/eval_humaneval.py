@@ -2,7 +2,8 @@
 HumanEval+ (EvalPlus : 164 fonctions à compléter, tests renforcés), le banc public de référence pour situer un modèle
 de code. Le modèle reçoit la signature et la docstring, écrit le corps en décodage glouton, coupé aux marques habituelles
 (nouvelle fonction, classe, code de premier niveau) ; le programme complété et ses tests s'exécutent dans le bac à sable
-(trainer/bac_a_sable.py). Note : pass@1, part des problèmes dont tous les tests passent. Plus haut = mieux.
+(trainer/bac_a_sable.py). Le prompt est donné sans ses blancs finaux (convention de bigcode-evaluation-harness) : un saut
+de ligne final isolé, rare pour un tokenizer BPE qui le colle d'habitude à l'indentation, fait conclure le document. Note : pass@1, part des problèmes dont tous les tests passent. Plus haut = mieux.
 
 Usage : cd trainer && python eval_humaneval.py nom=poids.pth@fiche.json nom2=hf:dépôt … [--device cpu] [--limit 0]
 """
@@ -112,12 +113,12 @@ if __name__ == "__main__":
         if os.path.exists(out) and not args.regenerate:  # réponses déjà écrites : seule l'exécution est refaite
             completions = [json.loads(line)["completion"] for line in open(out, encoding="utf-8")][: len(problems)]
         else:
-            completions = [complete(model, tok, p["prompt"], args.max_new, args.device, bos) for p in problems]
+            completions = [complete(model, tok, p["prompt"].rstrip(), args.max_new, args.device, bos) for p in problems]
             with open(out, "w", encoding="utf-8") as f:  # enregistrées avant l'exécution : rien n'est perdu si elle échoue
                 for p, c in zip(problems, completions):
                     f.write(json.dumps({"task_id": p["task_id"], "completion": c}, ensure_ascii=False) + "\n")
         programs = [
-            p["prompt"] + c + "\n\n" + p["test"] + f"\ncheck({p['entry_point']})\n"
+            p["prompt"].rstrip() + c + "\n\n" + p["test"] + f"\ncheck({p['entry_point']})\n"
             for p, c in zip(problems, completions)
         ]
         passed = run_programs(programs)

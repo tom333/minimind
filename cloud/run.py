@@ -95,18 +95,18 @@ os.chdir(f"{SRC}/trainer")
 if CONFIG["mode"] in ("diagnostic", "bench"):
     only = "--only base,relu2,mod-25,150M" if CONFIG["mode"] == "diagnostic" else ""
     for dtype in CONFIG.get("dtypes", ["bfloat16", "float16"]):
-        sh(f"{env} {python} bench_speed.py --dtype {dtype} {only} 2>&1 | grep -v Warning | tee {OUT}/bench_{dtype}.log", check=False)
+        sh(f"{env} {python} bench_speed.py --dtype {dtype} {only} 2>&1 | grep --line-buffered -v Warning | tee {OUT}/bench_{dtype}.log", check=False)
 elif CONFIG["mode"] == "paralleles":  # plusieurs entraînements en même temps, une carte chacun
     procs = []
     for i, (name, run_args) in enumerate(CONFIG["runs"]):
         cmd = (f"CUDA_VISIBLE_DEVICES={i} MINIMIND_MLFLOW_URI={CONFIG.get('mlflow_uri', '')} {python} -u train_pretrain.py "
                f"--data_path {data_path} --tokenizer_path {tokenizer_path} --save_dir {OUT} --save_resume 0 "
-               f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep -v Warning > {OUT}/{name}.log")
+               f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep --line-buffered -v Warning > {OUT}/{name}.log")
         print(f"\n$ {cmd}", flush=True)
         procs.append(subprocess.Popen(PIPEFAIL + cmd, shell=True, executable="/bin/bash"))
     print("codes de sortie :", [p.wait() for p in procs], flush=True)
 elif CONFIG["mode"] == "cmd":  # commande libre dans trainer/ avec l'environnement du dépôt (diagnostics)
-    sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
+    sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep --line-buffered -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
 else:
     argv = list(CONFIG["args"])
     if "--from_dir" in argv and argv[argv.index("--from_dir") + 1] == "auto":  # poids de départ : cherchés dans les entrées
@@ -127,7 +127,7 @@ else:
     code = sh(
         f"{env} {launcher} train_pretrain.py --data_path {data_path} --tokenizer_path {tokenizer_path} "
         f"--save_dir {OUT} --resume_dir {OUT}/resume --save_resume 1 --from_resume 1 "
-        f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {CONFIG['name']} {args} 2>&1 | grep -v Warning | tee -a {OUT}/{CONFIG['name']}.log",
+        f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {CONFIG['name']} {args} 2>&1 | grep --line-buffered -v Warning | tee -a {OUT}/{CONFIG['name']}.log",
         check=False,
     )
     print("code de sortie de l'entraînement :", code, flush=True)
