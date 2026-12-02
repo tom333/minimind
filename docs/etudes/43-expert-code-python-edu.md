@@ -1,0 +1,59 @@
+# 43 — L'expert code nourri à Python-edu : première session
+
+**Question.** L'expert code n'écrit presque aucune fonction juste (fiche 42 : 2 % et 0 % sur nos demandes). La
+communauté attribue cette capacité au volume et à la qualité du code lu : un modèle de 350M lu sur 12 milliards de tokens
+de Python filtré atteint 31,7 % sur HumanEval+. Notre expert progresse-t-il sur le banc public de référence quand on le
+nourrit de Python éducatif, session après session, sur les crédits Colab ?
+
+**Données.** `corpus/python_edu.py` : Python-edu (SmolLM-Corpus), fichiers de The Stack v2 notés au moins 4 sur 5 par
+un classifieur de qualité éducative. Le jeu ne donne que des identifiants ; le contenu vient du stockage de Software
+Heritage (accès anonyme), téléchargé sur une machine Colab sans GPU (0,08 unité/h, ~5 h). Sur 3,84M fichiers lus :
+40 % écartés par les filtres (taille, lignes trop longues, pas de vrai code), 0,16 % écartés pour contamination (une
+suite de 13 mots en commun avec HumanEval+ ou MBPP+), 25 échecs. Un dépôt sur cent est tenu à part. Résultat :
+**2 010M tokens d'entraînement**, 2 000 fichiers de validation, 1 000 de test.
+
+**Banc.** HumanEval+ (EvalPlus : 164 fonctions à compléter, tests renforcés), pass@1 en décodage glouton, programmes
+exécutés dans le bac à sable Docker (`trainer/eval_humaneval.py`). Le prompt est donné sans ses blancs finaux
+(convention de bigcode-evaluation-harness) : avec le saut de ligne final, SmolLM2 concluait le document dès le premier
+token (0 %, 164 réponses vides). Étalonnage du banc sur deux modèles publiés : **SmolLM2-360M 9,8 %** (publié 10,4 %),
+**Qwen2.5-Coder-0.5B 19,5 %** (publié 22,0 %), soit 1 et 4 problèmes d'écart.
+
+**Protocole.** Départ : l'expert code de la fiche 38 (250M, 1 024 × 18, vocabulaire étendu aux espaces). Une session
+Colab L4 : 180M tokens de Python-edu, blocs de 2 048 tokens, lots de 5 × 2 (20 480 tokens par pas), Muon 0,003 et AdamW
+2e-4, préchauffage 2 %, descente en cosinus jusqu'à 2e-5. Débit moyen 15 900 tokens/s, 3 h 18 d'entraînement,
+machine ouverte 3 h 37 : **8,22 unités** (8,55 avec le téléchargement). Le budget, prévu à 250M tokens, a été ramené à
+180M au pas 2 500 pour que la descente du taux finisse dans la session (reprise exacte au même pas, même ordre des
+données).
+
+## Résultats
+
+| Mesure | Avant (expert de la fiche 38) | Après la session | Repère |
+|---|---|---|---|
+| Perte sur les dépôts tenus à part (nats/token, plus bas = mieux) | 1,316 | **0,961** (−27 %) | baisse régulière : 1,226 → 1,117 → 1,068 → 1,021 → 0,961 |
+| HumanEval+ pass@1 (plus haut = mieux) | 1,2 % (2/164) | **4,9 %** (8/164) | SmolLM2-360M 9,8 % ; Qwen2.5-Coder-0.5B 19,5 % |
+
+Problème par problème : 8 gagnés, 2 perdus ; test exact de McNemar p = 0,11. Les deux perdus (`strlen`,
+`max_element`) sont écrits en récursion, fausse d'une unité au cas de base, un style courant dans le code pédagogique.
+Exemple gagné (`is_prime`) : cas 0, 1 et 2, nombres pairs, diviseurs impairs jusqu'à la racine carrée.
+
+Notre généraliste 250M, mesuré sur le même banc : 0,0 %.
+
+## Conclusion
+
+- **Premier mouvement de l'expert sur le banc public** : ×4 en une session (1,2 % → 4,9 %), cohérent avec la perte, qui
+  baisse de 27 % sur du code jamais lu, et à moitié chemin de SmolLM2-360M.
+- **Pas encore une preuve** : sur 164 problèmes, 2 → 8 reste dans la zone du hasard (p = 0,11). La perte, elle, est un
+  signal solide ; les sessions suivantes diront si HumanEval+ suit.
+- **Le budget le permet** : 180M tokens lus sur 2 010M ; le solde (69,85 unités) couvre ~8 sessions de ce type,
+  ~1,6 milliard de tokens au total. C'est 7 fois moins que la recette de la communauté (12 milliards) : la courbe des
+  sessions dira où l'on plafonne.
+
+**Limites.** Une graine ; pass@1 glouton sur 164 problèmes (±3 à 4 points) ; perte « avant » calculée sur processeur en
+float32, « après » sur GPU en bfloat16 (écart négligeable devant 0,36).
+
+**Reproduire.** `python -m corpus.python_edu --tokens 2000000000` (machine Colab sans GPU) ; session :
+`scripts/colab.sh lancer train expert-code-edu-s1 "--optimizer muon --muon_lr 0.003 --learning_rate 2e-4
+--warmup_ratio 0.02 --weight_decay 0.1 --max_seq_len 2048 --batch_size 5 --accumulation_steps 2 --max_tokens 180000000
+--packing 1 --use_compile 1 --seed 47 --hidden_size 1024 --num_hidden_layers 18 --from_dir auto
+--from_weight expert-code-250m-s2-t0"` ; banc : `cd trainer && python eval_humaneval.py
+expert-code-edu-s1=../out/experts/expert-code-edu-s1_1024.pth@../out/experts/fiche_250m_code.json` (Docker requis).
