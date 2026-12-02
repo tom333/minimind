@@ -57,16 +57,43 @@ moins bons sur ce code (perte 1,73 et 1,80 nats/token contre 0,67 pour le nouvel
 0,20 nats/token sur l'expert seul (0,872 contre 0,668), et une bonne partie du progrès de l'expert (−0,38) se perd en route :
 le mélange ne gagne que 0,27 (1,146 → 0,872).
 
+### La bascule : l'expert écrit seul le corps de la fonction
+
+Passage de main par bascule plutôt que mélange (`trainer/discuter.py:answer_switch`) : le pivot écrit seul ; dès
+qu'il a fermé la docstring d'une fonction, l'expert code écrit seul le corps, en ne lisant que l'étiquette, l'en-tête
+et la docstring (son format d'entraînement), jusqu'à la fin de la fonction ; le pivot reprend ensuite la main
+(processeur, un modèle à la fois). Demandes de fonctions en français, pivot ajusté à l'appel au code (fiche 42) :
+
+| Système (plus haut = mieux) | Familles vues | Familles nouvelles | Tokens écrits par l'expert |
+|---|---|---|---|
+| Mélange, ancien expert (fiche 42) | 65 % | 5 % | — |
+| Mélange, nouvel expert | **88 %** | 5 % | — |
+| Bascule, ancien expert | 2 % | 0 % | 15 % |
+| **Bascule, nouvel expert** | 68 % | **25 %** (10/40) | 28 % |
+
+Familles nouvelles : bascule contre mélange avec le nouvel expert, p = 0,025 ; bascule avec le nouvel expert contre
+l'ancien, p = 0,001 (test exact de Fisher). Familles vues : le mélange garde l'avantage (88 % contre 68 %, p = 0,014),
+celui des solutions que le pivot a apprises par cœur. Sur HumanEval+, où le prompt est déjà l'en-tête et la docstring,
+la bascule revient par construction à l'expert seul (4,9 %).
+
+Échecs restants, côté pivot : sa traduction de la demande en docstring perd des conditions (« le nombre de mots
+commençant par une voyelle » devient « Return the number of words in sentence. », que l'expert code fidèlement), et
+les `assert` qu'il écrit après la fonction sont souvent faux (`even_numbers([-2, -6, 4, 3, 10]) == [-2, 6, 4]`).
+
 ## Conclusion
 
 - **Premier mouvement de l'expert sur le banc public** : ×4 en une session (1,2 % → 4,9 %), cohérent avec la perte, qui
   baisse de 27 % sur du code jamais lu, et à moitié chemin de SmolLM2-360M.
 - **Pas encore une preuve** : sur 164 problèmes, 2 → 8 reste dans la zone du hasard (p = 0,11). La perte, elle, est un
   signal solide ; les sessions suivantes diront si HumanEval+ suit.
-- **Le modèle complet n'en profite presque pas** : 0,6 % → 1,8 % sur HumanEval+, et toujours 5 % sur les familles
+- **Le mélange gaspille le progrès de l'expert** : 0,6 % → 1,8 % sur HumanEval+, et toujours 5 % sur les familles
   de fonctions nouvelles en français. La porte, apprise avec l'ancien expert et qui ne lit que l'état du pivot, laisse
-  47 % du poids aux modèles moins bons sur le code. Prochaine étape : réapprendre la porte avec le nouvel expert, ou
-  passer la main à l'expert en entier pour le corps de la fonction (bascule plutôt que mélange).
+  47 % du poids aux modèles moins bons sur le code.
+- **La bascule le fait passer dans le système** : quand l'expert écrit seul le corps, le système complet écrit juste
+  **25 % des fonctions de familles jamais vues** (5 % avec le mélange, 0 % avec l'ancien expert). Pour le code, le
+  passage de main doit être une bascule, pas un mélange.
+- **Le maillon faible devient le pivot** : il traduit mal la demande en docstring et écrit des tests faux. Pistes :
+  faire vérifier les `assert` par l'expert exécution, et continuer les sessions de l'expert code.
 - **Le budget le permet** : 180M tokens lus sur 2 010M ; le solde (69,85 unités) couvre ~8 sessions de ce type,
   ~1,6 milliard de tokens au total. C'est 7 fois moins que la recette de la communauté (12 milliards) : la courbe des
   sessions dira où l'on plafonne.
@@ -81,4 +108,6 @@ float32, « après » sur GPU en bfloat16 (écart négligeable devant 0,36).
 --from_weight expert-code-250m-s2-t0"` ; banc : `cd trainer && python eval_humaneval.py
 expert-code-edu-s1=../out/experts/expert-code-edu-s1_1024.pth@../out/experts/fiche_250m_code.json` (Docker requis) ;
 modèle complet : même commande avec `complet=../out/assemblage/pivot-appel_1024.pth@fiche --experts code=…,exec=…
---mix ../out/assemblage/mix_appel.pth --device cuda`.
+--mix ../out/assemblage/mix_appel.pth --device cuda` ; bascule : `eval_appel_code.py
+../out/assemblage/pivot-code_1024.pth@fiche --experts code=../out/experts/expert-code-edu-s1_1024.pth@fiche --switch
+--device cpu`.

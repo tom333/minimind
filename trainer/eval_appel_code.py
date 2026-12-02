@@ -5,6 +5,7 @@ sur cinq cas de test cachés. Note : part des fonctions qui réussissent tous le
 l'entraînement et pour huit familles jamais vues.
 
 Usage : cd trainer && python eval_appel_code.py pivot.pth@fiche.json [--experts nom=p@f,… --mix mix.pth]
+        bascule (l'expert code, premier de --experts, écrit seul le corps) : … --experts code=p@f --switch
 """
 
 import argparse
@@ -17,7 +18,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import torch
 
 from trainer.bac_a_sable import run
-from trainer.discuter import answer, answer_mix
+from trainer.discuter import answer, answer_mix, answer_switch
 
 TEST = os.path.join(
     os.path.dirname(__file__), "..", "dataset", "code", "appel_code_test.jsonl"
@@ -50,6 +51,11 @@ if __name__ == "__main__":
     parser.add_argument("weights", help="pivot : poids.pth@fiche.json")
     parser.add_argument("--experts", default="")
     parser.add_argument("--mix", default="")
+    parser.add_argument(
+        "--switch",
+        action="store_true",
+        help="bascule : le premier expert écrit seul le corps des fonctions",
+    )
     parser.add_argument("--max_new", type=int, default=220)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
@@ -70,21 +76,26 @@ if __name__ == "__main__":
     models, mix = [pivot], None
     if args.experts:
         models += [load(s.split("=", 1)[1])[0] for s in args.experts.split(",")]
+    if args.mix:
         state = torch.load(args.mix, map_location="cpu")
         mix = torch.nn.Linear(
             state["mix.weight"].size(1), state["mix.weight"].size(0)
         ).to(args.device)
         mix.load_state_dict({"weight": state["mix.weight"], "bias": state["mix.bias"]})
     items = [json.loads(line) for line in open(TEST, encoding="utf-8")]
-    codes = []
+    codes, shares = [], []
     for i, it in enumerate(items):
-        text = (
-            answer(pivot, tok, it["question"], args.max_new, args.device)
-            if mix is None
-            else answer_mix(
+        if args.switch:
+            text, share = answer_switch(
+                pivot, models[1], tok, it["question"], args.max_new, args.device
+            )
+            shares.append(share)
+        elif mix is None:
+            text = answer(pivot, tok, it["question"], args.max_new, args.device)
+        else:
+            text = answer_mix(
                 models, mix, tok, it["question"], args.max_new, args.device
             )[0]
-        )
         codes.append(first_function(text))
         if i in (0, len(items) - 1):
             print(f"--- {it['question']}\n{text}\n", flush=True)
@@ -101,6 +112,11 @@ if __name__ == "__main__":
             f"familles {k} {100 * g / n:.0f} % ({g}/{n})"
             for k, (g, n) in results.items()
         )
-        + f" ; sans fonction lisible : {sum(c is None for c in codes)}",
+        + f" ; sans fonction lisible : {sum(c is None for c in codes)}"
+        + (
+            f" ; tokens écrits par l'expert : {100 * sum(shares) / len(shares):.0f} %"
+            if shares
+            else ""
+        ),
         flush=True,
     )
