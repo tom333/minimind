@@ -78,6 +78,7 @@ if __name__ == "__main__":
         "--limit", type=int, default=0, help="nombre de problèmes (0 = les 164)"
     )
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--regenerate", action="store_true", help="réécrire les réponses même si elles existent déjà")
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     problems = [json.loads(line) for line in open(DATA)]
@@ -107,10 +108,14 @@ if __name__ == "__main__":
             model.load_state_dict(load_weights(path))
             model = model.to(args.device).eval()
             bos = True
-        completions = [
-            complete(model, tok, p["prompt"], args.max_new, args.device, bos)
-            for p in problems
-        ]
+        out = os.path.join(os.path.dirname(__file__), "..", "out", "evals", f"humanevalplus_{name}.jsonl")
+        if os.path.exists(out) and not args.regenerate:  # réponses déjà écrites : seule l'exécution est refaite
+            completions = [json.loads(line)["completion"] for line in open(out, encoding="utf-8")][: len(problems)]
+        else:
+            completions = [complete(model, tok, p["prompt"], args.max_new, args.device, bos) for p in problems]
+            with open(out, "w", encoding="utf-8") as f:  # enregistrées avant l'exécution : rien n'est perdu si elle échoue
+                for p, c in zip(problems, completions):
+                    f.write(json.dumps({"task_id": p["task_id"], "completion": c}, ensure_ascii=False) + "\n")
         programs = [
             p["prompt"] + c + "\n\n" + p["test"] + f"\ncheck({p['entry_point']})\n"
             for p, c in zip(problems, completions)

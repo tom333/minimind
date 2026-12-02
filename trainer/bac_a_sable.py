@@ -87,13 +87,18 @@ def run(items):
 
 
 PROGRAMS = r'''
-import json, subprocess, sys
+import json, resource, subprocess, sys
+
+def limits():  # chaque programme : 2 Go de mémoire virtuelle et TIMEOUT s de processeur au plus
+    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+    resource.setrlimit(resource.RLIMIT_CPU, (TIMEOUT, TIMEOUT))
+
 out = []
 for program in json.load(open("/w/programs.json")):
     try:
-        run = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=TIMEOUT)
+        run = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=TIMEOUT, preexec_fn=limits)
         out.append(run.returncode == 0)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError, MemoryError):
         out.append(False)
 print(json.dumps(out))
 '''
@@ -109,7 +114,7 @@ def run_programs(programs, timeout=20):
             f.write(PROGRAMS.replace("TIMEOUT", str(timeout)))
         os.chmod(folder, 0o755)
         out = subprocess.run(
-            ["docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "--memory", "1g", "--cpus", "2",
+            ["docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "--memory", "4g", "--cpus", "2",
              "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
              "-v", f"{folder}:/w:ro", "--entrypoint", "python", IMAGE, "-I", "/w/runner.py"],
             capture_output=True, text=True, timeout=120 + (timeout + 2) * len(programs), check=True,
