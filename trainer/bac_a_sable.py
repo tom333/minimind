@@ -86,7 +86,7 @@ def run(items):
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-PROGRAMS = r'''
+PROGRAMS = r"""
 import json, resource, subprocess, sys
 
 def limits():  # chaque programme : 2 Go de mémoire virtuelle et TIMEOUT s de processeur au plus
@@ -101,7 +101,57 @@ for program in json.load(open("/w/programs.json")):
     except (subprocess.TimeoutExpired, OSError, MemoryError):
         out.append(False)
 print(json.dumps(out))
-'''
+"""
+
+
+OUTPUTS = PROGRAMS.replace(
+    "out.append(run.returncode == 0)",
+    "out.append(run.stdout.strip().splitlines()[-1][:2000] if run.returncode == 0 and run.stdout.strip() else None)",
+).replace("out.append(False)", "out.append(None)")
+
+
+def run_outputs(programs, timeout=5):
+    """Dernière ligne affichée par chaque programme (None s'il échoue), exécutés dans le bac à sable."""
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "programs.json"), "w") as f:
+            json.dump(programs, f)
+        with open(os.path.join(folder, "runner.py"), "w") as f:
+            f.write(OUTPUTS.replace("TIMEOUT", str(timeout)))
+        os.chmod(folder, 0o755)
+        out = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--read-only",
+                "--tmpfs",
+                "/tmp",
+                "--memory",
+                "4g",
+                "--cpus",
+                "2",
+                "--pids-limit",
+                "128",
+                "--security-opt",
+                "no-new-privileges",
+                "--cap-drop",
+                "ALL",
+                "-v",
+                f"{folder}:/w:ro",
+                "--entrypoint",
+                "python",
+                IMAGE,
+                "-I",
+                "/w/runner.py",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120 + (timeout + 2) * len(programs),
+            check=True,
+        )
+    return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 def run_programs(programs, timeout=20):
@@ -114,9 +164,36 @@ def run_programs(programs, timeout=20):
             f.write(PROGRAMS.replace("TIMEOUT", str(timeout)))
         os.chmod(folder, 0o755)
         out = subprocess.run(
-            ["docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "--memory", "4g", "--cpus", "2",
-             "--pids-limit", "128", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-             "-v", f"{folder}:/w:ro", "--entrypoint", "python", IMAGE, "-I", "/w/runner.py"],
-            capture_output=True, text=True, timeout=120 + (timeout + 2) * len(programs), check=True,
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--read-only",
+                "--tmpfs",
+                "/tmp",
+                "--memory",
+                "4g",
+                "--cpus",
+                "2",
+                "--pids-limit",
+                "128",
+                "--security-opt",
+                "no-new-privileges",
+                "--cap-drop",
+                "ALL",
+                "-v",
+                f"{folder}:/w:ro",
+                "--entrypoint",
+                "python",
+                IMAGE,
+                "-I",
+                "/w/runner.py",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120 + (timeout + 2) * len(programs),
+            check=True,
         )
     return json.loads(out.stdout.strip().splitlines()[-1])
