@@ -274,7 +274,7 @@ class MiniMindModel(nn.Module):
         if self.ngram is not None:
             if start_pos:  # le cache ne garde pas les tokens précédents, dont le hachage a besoin
                 raise NotImplementedError("tables de n-grammes : génération avec cache non gérée")
-            hidden_states = hidden_states + self.ngram(input_ids)
+            hidden_states = hidden_states + self.ngram(input_ids, kwargs.get("ngram_vec"))
         hidden_states = self.dropout(hidden_states)
         # Recompute RoPE buffers lost during meta-device init (transformers>=5.x)
         if self.freqs_cos[0, 0] == 0:
