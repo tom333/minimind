@@ -75,10 +75,16 @@ def examples(prompt, entry):
     return checks
 
 
-@torch.no_grad()
 def sample(model, tok, prompt, k, max_new, device, temperature=0.8, top_p=0.95):
-    """k complétions tirées en un seul lot (même prompt, cache partagé par ligne), coupées aux marques d'arrêt."""
+    """k complétions de code tirées en un seul lot, coupées aux marques d'arrêt."""
     ids = [tok.bos_token_id] + tok(prompt, add_special_tokens=False).input_ids
+    stop = lambda text: any(s in text for s in STOPS)
+    return [cut(t) for t in sample_ids(model, tok, ids, k, max_new, device, temperature, top_p, stop)]
+
+
+@torch.no_grad()
+def sample_ids(model, tok, ids, k, max_new, device, temperature=0.8, top_p=0.95, stop=None):
+    """k suites de ids tirées en un seul lot (même contexte, cache partagé par ligne), jusqu'à EOS ou stop(texte)."""
     res = model(
         torch.tensor([ids] * k, device=device), use_cache=True, logits_to_keep=1
     )
@@ -94,16 +100,14 @@ def sample(model, tok, prompt, k, max_new, device, temperature=0.8, top_p=0.95):
             if not done[row]:
                 done[row] = t == tok.eos_token_id
                 out[row] += [] if done[row] else [t]
-        if i % 8 == 7:
-            done = [
-                d or any(s in tok.decode(o) for s in STOPS) for d, o in zip(done, out)
-            ]
+        if stop and i % 8 == 7:
+            done = [d or stop(tok.decode(o)) for d, o in zip(done, out)]
         if all(done):
             break
         res = model(
             nxt, past_key_values=res.past_key_values, use_cache=True, logits_to_keep=1
         )
-    return [cut(tok.decode(o)) for o in out]
+    return [tok.decode(o) for o in out]
 
 
 def run_chunks(programs, timeout, size=200):

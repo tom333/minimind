@@ -6,15 +6,19 @@ résultat attendu, des garde-fous, un enchaînement fixe), au lieu de laisser le
   Garde-fou : une fonction et sa docstring lisibles, sinon pas de réponse.
 - Développeur (expert code) : sa réponse gloutonne et k tirages du corps. Garde-fous : le corps compile, se termine
   avant la limite et contient autre chose qu'un gabarit (commentaire, pass).
-- Testeur (bac à sable) : l'analyste écrit un assert ; on n'en garde que l'appel (les entrées), sa valeur attendue
-  étant souvent fausse ; chaque candidat est exécuté sur cet appel, et l'on garde le comportement le plus partagé.
+- Testeur (bac à sable) : l'analyste écrit des assert (sa suite gloutonne et des tirages) ; on n'en garde que les
+  appels, jusqu'à 5 entrées distinctes, leurs valeurs attendues étant souvent fausses ; chaque candidat est exécuté sur
+  ces entrées et les candidats sont groupés par comportement (leurs sorties sur toutes les entrées).
+- Relecteur (pivot) : pour les groupes les plus nombreux, on lui montre la demande et ce que fait le candidat
+  (« f(x) renvoie y ») ; on lit sa probabilité de répondre « Oui » plutôt que « Non ».
 - Rédacteur (pivot) : la phrase finale (non notée).
 
-Notes sur les cas cachés des demandes en français (corpus/appel_code.py), pour trois choix sur les mêmes candidats :
-le glouton (la bascule seule, fiche 43), le comportement majoritaire, et le majoritaire départagé par la valeur
-attendue de l'analyste quand elle coïncide avec un groupe ; plafond : au moins un candidat juste.
+Choix comparés sur les mêmes candidats, notés sur les cas cachés des demandes en français (corpus/appel_code.py) :
+le glouton (la bascule seule, fiche 43), le comportement majoritaire sur le premier appel (première version de
+l'atelier), sur toutes les entrées, avec les valeurs attendues de l'analyste, le relecteur seul, et le majoritaire
+pondéré par le relecteur ; plafond : au moins un candidat juste.
 
-Usage : cd trainer && python atelier.py [--k 10] [--device cuda]
+Usage : cd trainer && python atelier.py [--k 10] [--device cuda] [--limit 0]
 """
 
 import argparse
@@ -33,20 +37,33 @@ from trainer.bac_a_sable import run, run_outputs
 from trainer.discuter import DOCSTRING_END, greedy
 from trainer.eval_appel_code import first_function
 from trainer.eval_humaneval import STOPS, cut
-from trainer.verifier import sample
+from trainer.verifier import sample, sample_ids
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 BODY_MAX = 256
+YES, NO = (
+    (14214, 11853),
+    (11700, 7485, 9023),
+)  # « Oui », « ␣Oui » ; « Non », « ␣Non », « non »
+HELPER = """
+def _try(f):
+    try:
+        return repr(f())
+    except Exception as e:
+        return "ERR:" + type(e).__name__
+"""
+
+
+def chat_ids(tok, text):
+    prompt = tok.apply_chat_template(
+        [{"role": "user", "content": text}], tokenize=False, add_generation_prompt=True
+    )
+    return tok(prompt, add_special_tokens=False).input_ids
 
 
 def specify(pivot, tok, question, device):
     """Analyste : le texte de la réponse jusqu'à la fin de la docstring, et la spécification seule (étiquette comprise)."""
-    prompt = tok.apply_chat_template(
-        [{"role": "user", "content": question}],
-        tokenize=False,
-        add_generation_prompt=True,
-    )
-    ids = tok(prompt, add_special_tokens=False).input_ids
+    ids = chat_ids(tok, question)
     text = tok.decode(
         greedy(pivot, tok, ids, 220, device, 1.2, stop=DOCSTRING_END.search)
     )
@@ -76,51 +93,73 @@ def valid(spec, body, tok):
     return any(not isinstance(s, ast.Pass) for s in stmts)
 
 
-def example_call(tail, name):
-    """Testeur : l'appel de la fonction dans le premier assert de l'analyste, et sa valeur attendue si elle est littérale."""
-    for line in tail.split("\n"):
-        line = line.strip()
-        if not line.startswith("assert "):
-            continue
-        try:
-            test = ast.parse(line).body[0].test
-        except SyntaxError:
-            continue
-        calls = [
-            n
-            for n in ast.walk(test)
-            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == name
-        ]
-        if not calls:
-            continue
-        expected = None
-        if (
-            isinstance(test, ast.Compare)
-            and len(test.comparators) == 1
-            and test.left is calls[0]
-        ):
+def example_calls(tails, name, limit=5):
+    """Testeur : les appels distincts de la fonction dans les assert de l'analyste, avec la valeur attendue quand elle
+    est littérale (sinon None)."""
+    found = collections.OrderedDict()
+    for tail in tails:
+        for line in tail.split("\n"):
+            line = line.strip()
+            if not line.startswith("assert "):
+                continue
             try:
-                expected = repr(ast.literal_eval(test.comparators[0]))
-            except ValueError:
-                expected = None
-        return ast.unparse(calls[0]), expected
-    return None, None
+                test = ast.parse(line).body[0].test
+            except (SyntaxError, IndexError, AttributeError):
+                continue
+            calls = [
+                n
+                for n in ast.walk(test)
+                if isinstance(n, ast.Call) and getattr(n.func, "id", None) == name
+            ]
+            if not calls:
+                continue
+            expected = None
+            if (
+                isinstance(test, ast.Compare)
+                and len(test.comparators) == 1
+                and test.left is calls[0]
+            ):
+                try:
+                    expected = repr(ast.literal_eval(test.comparators[0]))
+                except ValueError:
+                    expected = None
+            src = ast.unparse(calls[0])
+            if found.get(src) is None:
+                found[src] = expected
+    return list(found.items())[:limit]
 
 
-def choose(outputs, ok, expected=None):
-    """Le comportement le plus partagé par les candidats valides (à égalité : celui du glouton, puis le premier) ;
-    avec expected, le groupe dont la sortie est la valeur attendue de l'analyste, s'il existe."""
+def behaviours(outputs, ok):
+    """Groupes de candidats valides de même comportement (sorties sur toutes les entrées), hors erreurs partout."""
     groups = collections.OrderedDict()
     for j, (out, good) in enumerate(zip(outputs, ok)):
-        if good and out is not None:
-            groups.setdefault(out, []).append(j)
-    if not groups:
-        return 0
-    if expected is not None and expected in groups:
-        return groups[expected][0]
+        if good and out is not None and not all(o.startswith("ERR:") for o in out):
+            groups.setdefault(tuple(out), []).append(j)
+    return groups
+
+
+def majority(groups):
+    """Le groupe le plus nombreux ; à égalité, celui du glouton, puis le premier."""
     top = max(len(g) for g in groups.values())
     best = [g for g in groups.values() if len(g) == top]
-    return next((g[0] for g in best if 0 in g), best[0][0])
+    return next((g for g in best if 0 in g), best[0])
+
+
+@torch.no_grad()
+def review(pivot, tok, question, call, output, device):
+    """Relecteur : probabilité que le pivot réponde « Oui » plutôt que « Non » à « ce résultat est-il le bon ? »."""
+    text = (
+        f"Demande : {question}\nAvec la fonction proposée, {call} renvoie {output}.\n"
+        "Ce résultat est-il celui que la demande attend ? Réponds par oui ou par non."
+    )
+    probs = (
+        pivot(torch.tensor([chat_ids(tok, text)], device=device), logits_to_keep=1)
+        .logits[0, -1]
+        .float()
+        .softmax(-1)
+    )
+    yes, no = probs[list(YES)].sum().item(), probs[list(NO)].sum().item()
+    return yes / (yes + no + 1e-9)
 
 
 if __name__ == "__main__":
@@ -129,7 +168,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--limit", type=int, default=0, help="nombre de demandes (0 = toutes)")
+    parser.add_argument(
+        "--limit", type=int, default=0, help="nombre de demandes (0 = toutes)"
+    )
     parser.add_argument(
         "--pivot",
         default=os.path.join(ROOT, "out", "assemblage", "pivot-code_1024.pth"),
@@ -138,30 +179,27 @@ if __name__ == "__main__":
     start = time.time()
     expert, tok = load_expert(args.device)
     pivot, _ = load_expert(args.device, args.pivot)
-    items = [
-        json.loads(line)
-        for line in open(
-            os.path.join(ROOT, "dataset", "code", "appel_code_test.jsonl"),
-            encoding="utf-8",
-        )
-    ]
+    with open(
+        os.path.join(ROOT, "dataset", "code", "appel_code_test.jsonl"), encoding="utf-8"
+    ) as f:
+        items = [json.loads(line) for line in f]
     items = items[: args.limit] if args.limit else items
     rows = []
     for n, it in enumerate(items):
+        row = {
+            "question": it["question"],
+            "split": it["split"],
+            "cases": it["cases"],
+            "calls": [],
+            "functions": [None],
+            "ok": [False],
+            "programs": [],
+        }
+        rows.append(row)
         got = specify(pivot, tok, it["question"], args.device)
         if (
             got is None
         ):  # garde-fou de l'analyste : pas de spécification, pas de réponse
-            rows.append(
-                {
-                    "split": it["split"],
-                    "cases": it["cases"],
-                    "functions": [None],
-                    "outputs": [None],
-                    "ok": [False],
-                    "expected": None,
-                }
-            )
             continue
         ids, text, spec = got
         spec_ids = [tok.bos_token_id] + tok(spec, add_special_tokens=False).input_ids
@@ -179,47 +217,41 @@ if __name__ == "__main__":
         )
         torch.manual_seed(n)
         bodies = [body0] + sample(expert, tok, spec, args.k, BODY_MAX, args.device)
-        tail = tok.decode(
-            greedy(
-                pivot,
-                tok,
-                ids
-                + tok(text + body0.rstrip() + "\n", add_special_tokens=False).input_ids,
-                80,
-                args.device,
-                1.2,
-            )
+        context = (
+            ids + tok(text + body0.rstrip() + "\n", add_special_tokens=False).input_ids
         )
+        tails = [tok.decode(greedy(pivot, tok, context, 80, args.device, 1.2))]
+        tails += sample_ids(pivot, tok, context, 6, 80, args.device)
         name = spec.split("def ", 1)[1].split("(", 1)[0]
-        call, expected = example_call(tail, name)
-        rows.append(
-            {
-                "split": it["split"],
-                "cases": it["cases"],
-                "spec": spec,
-                "call": call,
-                "expected": expected,
-                "functions": [first_function(spec + b) for b in bodies],
-                "ok": [valid(spec, b, tok) for b in bodies],
-                "programs": [spec + b + f"\nprint(repr({call}))\n" for b in bodies]
-                if call
-                else [],
-            }
+        calls = example_calls(tails, name)
+        row.update(
+            spec=spec,
+            calls=calls,
+            functions=[first_function(spec + b) for b in bodies],
+            ok=[valid(spec, b, tok) for b in bodies],
         )
+        if calls:
+            probe = (
+                "print(repr(["
+                + ", ".join(f"_try(lambda: {c})" for c, _ in calls)
+                + "]))\n"
+            )
+            row["programs"] = [spec + b + "\n" + HELPER + probe for b in bodies]
     print(
-        f"spécifications et candidats faits en {(time.time() - start) / 60:.0f} min",
+        f"spécifications, candidats et appels d'exemple faits en {(time.time() - start) / 60:.0f} min",
         flush=True,
     )
-    jobs = [
-        (i, j) for i, r in enumerate(rows) for j in range(len(r.get("programs", [])))
-    ]
+    # testeur : comportement de chaque candidat sur les entrées d'exemple
+    jobs = [(i, j) for i, r in enumerate(rows) for j in range(len(r["programs"]))]
     outs = run_outputs([rows[i]["programs"][j] for i, j in jobs]) if jobs else []
     for r in rows:
-        r.setdefault("outputs", [None] * len(r["functions"]))
-        if r.get("programs"):
-            r["outputs"] = [None] * len(r["programs"])
+        r["outputs"] = [None] * len(r["functions"])
     for (i, j), o in zip(jobs, outs):
-        rows[i]["outputs"][j] = o
+        try:
+            rows[i]["outputs"][j] = ast.literal_eval(o) if o else None
+        except (ValueError, SyntaxError):
+            rows[i]["outputs"][j] = None
+    # notes : cas cachés, pour chaque candidat
     jobs = [
         (i, j) for i, r in enumerate(rows) for j, f in enumerate(r["functions"]) if f
     ]
@@ -230,15 +262,63 @@ if __name__ == "__main__":
         r["passed"] = [False] * len(r["functions"])
     for (i, j), good in zip(jobs, passed):
         rows[i]["passed"][j] = good
-    scores = collections.defaultdict(lambda: collections.Counter())
+    # choix
+    scores = collections.defaultdict(collections.Counter)
+    good_scores, bad_scores = [], []
     for r in rows:
-        picks = {
-            "glouton (bascule seule)": 0,
-            "majoritaire": choose(r["outputs"], r["ok"]),
-            "majoritaire + valeur de l'analyste": choose(
-                r["outputs"], r["ok"], r["expected"]
-            ),
-        }
+        groups = behaviours(r["outputs"], r["ok"])
+        picks = {"glouton (bascule seule)": 0}
+        if groups:
+            first = (
+                collections.OrderedDict()
+            )  # première version : le comportement sur le premier appel seulement
+            for out, members in groups.items():
+                first.setdefault(out[0], []).extend(members)
+            picks["majoritaire, premier appel (version 1)"] = majority(first)[0]
+            picks["majoritaire, toutes les entrées"] = majority(groups)[0]
+            expected = [e for _, e in r["calls"]]
+            hits = {
+                out: sum(o == e for o, e in zip(out, expected) if e is not None)
+                for out in groups
+            }
+            best_hits = max(hits.values())
+            agree = collections.OrderedDict(
+                (o, g) for o, g in groups.items() if hits[o] == best_hits
+            )
+            picks["majoritaire + valeurs de l'analyste"] = majority(
+                agree if best_hits else groups
+            )[0]
+            ranked = sorted(groups.items(), key=lambda kv: -len(kv[1]))[:4]
+            rev = {}
+            for out, members in ranked:
+                seen = [
+                    (c, o)
+                    for (c, _), o in zip(r["calls"], out)
+                    if not o.startswith("ERR:")
+                ][:3]
+                rev[out] = sum(
+                    review(pivot, tok, r["question"], c, o, args.device)
+                    for c, o in seen
+                ) / max(len(seen), 1)
+                (good_scores if r["passed"][members[0]] else bad_scores).append(
+                    rev[out]
+                )
+            picks["relecteur"] = groups[
+                max(rev, key=lambda o: (rev[o], len(groups[o])))
+            ][0]
+            picks["majoritaire × relecteur"] = groups[
+                max(rev, key=lambda o: len(groups[o]) * rev[o])
+            ][0]
+        else:
+            for label in (
+                "majoritaire, premier appel (version 1)",
+                "majoritaire, toutes les entrées",
+                "majoritaire + valeurs de l'analyste",
+                "relecteur",
+                "majoritaire × relecteur",
+            ):
+                picks[label] = 0
+        r["picks"] = picks
         for label, j in picks.items():
             scores[label][r["split"]] += r["passed"][j]
         scores["plafond (un candidat juste)"][r["split"]] += any(r["passed"])
@@ -252,9 +332,11 @@ if __name__ == "__main__":
             ),
             flush=True,
         )
+    mean = lambda xs: sum(xs) / max(len(xs), 1)  # noqa: E731
     print(
-        f"appel d'exemple trouvé : {sum(bool(r.get('call')) for r in rows)}/{len(rows)} ; valeur attendue lisible : "
-        f"{sum(r['expected'] is not None for r in rows)} ; candidats valides : {sum(sum(r['ok']) for r in rows)}/{sum(len(r['ok']) for r in rows)} ; "
+        f"appels d'exemple : au moins un pour {sum(bool(r['calls']) for r in rows)}/{len(rows)} demandes, "
+        f"{mean([len(r['calls']) for r in rows if r['calls']]):.1f} en moyenne ; relecteur, probabilité de « Oui » : "
+        f"groupes justes {mean(good_scores):.2f} ({len(good_scores)}), groupes faux {mean(bad_scores):.2f} ({len(bad_scores)}) ; "
         f"en {(time.time() - start) / 60:.0f} min",
         flush=True,
     )
