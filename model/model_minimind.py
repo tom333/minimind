@@ -77,9 +77,11 @@ class MiniMindBlock(nn.Module):
         self.router = nn.Linear(config.hidden_size, 1, bias=False) if self.mod_capacity else None
         self.aux_loss = 0.0
 
-    def forward(self, hidden_states, position_embeddings, past_key_value=None, use_cache=False, attention_mask=None):
+    def forward(self, hidden_states, position_embeddings, past_key_value=None, use_cache=False, attention_mask=None,
+                value_embed=None):
         if self.router is None:
-            return self.block(hidden_states, position_embeddings, past_key_value, use_cache, attention_mask)
+            return self.block(hidden_states, position_embeddings, past_key_value, use_cache, attention_mask,
+                              value_embed=value_embed)
         assert past_key_value is None and not use_cache, "Mixture-of-Depths : génération avec cache non gérée"
         score = self.router(hidden_states).squeeze(-1)  # [batch, seq]
         if self.training:
@@ -116,6 +118,7 @@ class MiniMindBlock(nn.Module):
         use_cache=False,
         attention_mask=None,
         key_mask=None,
+        value_embed=None,
     ):
         residual = hidden_states
         hidden_states, present_key_value = self.self_attn(
@@ -125,6 +128,7 @@ class MiniMindBlock(nn.Module):
             use_cache,
             attention_mask,
             key_mask,
+            value_embed=value_embed,
         )
         hidden_states += residual  # résiduel après attention
         normed = self.post_attention_layernorm(hidden_states)
@@ -210,6 +214,15 @@ class MiniMindModel(nn.Module):
         self.layers = nn.ModuleList(
             [MiniMindBlock(l, config) for l in range(self.num_hidden_layers)]
         )
+        # Course nanoGPT (cf. config) ; noms en « embed_tokens » : ces tables vont dans AdamW, comme l'embedding
+        n_layers, self.n_ve = self.num_hidden_layers, getattr(config, "value_embeds", 0)
+        assert 2 * self.n_ve <= n_layers, "value_embeds : au plus la moitié des blocs"
+        self.value_embed_tokens = nn.ModuleList(
+            [nn.Embedding(config.vocab_size, (config.num_key_value_heads or config.num_attention_heads) * config.head_dim)
+             for _ in range(self.n_ve)]
+        )
+        self.x0_lambdas = nn.Parameter(torch.tensor([[1.0, 0.0]] * n_layers)) if getattr(config, "x0_mix", False) else None
+        self.skip_weights = nn.Parameter(torch.ones(n_layers // 2)) if getattr(config, "unet_skips", False) else None
         if getattr(config, "ffn_shared", False):  # tous les blocs consultent la même « mémoire »
             for layer in self.layers[1:]:
                 layer.mlp = self.layers[0].mlp
@@ -298,6 +311,10 @@ class MiniMindModel(nn.Module):
             return self.norm(hidden_states), presents, aux_loss
         if self.loop and (use_cache or start_pos):
             raise NotImplementedError("boucle : génération avec cache non gérée")
+        n_layers, x0, skips = len(self.layers), F.rms_norm(hidden_states, (hidden_states.size(-1),)), []
+        half = n_layers // 2
+        ve = [emb(input_ids) for emb in self.value_embed_tokens]  # motif en U : mêmes tables au début et à la fin
+        ve = ve + [None] * (n_layers - 2 * len(ve)) + ve if ve else [None] * n_layers
         i = 0
         while i < len(self.layers):
             if self.loop and i == self.loop[0]:  # groupe en boucle : même poids, plusieurs passages
@@ -316,13 +333,20 @@ class MiniMindModel(nn.Module):
                 presents += [None] * len(group)
                 i = self.loop[1] + 1
                 continue
+            if self.skip_weights is not None and i >= n_layers - half:  # saut en U depuis le bloc symétrique
+                hidden_states = hidden_states + self.skip_weights[i - (n_layers - half)] * skips.pop()
+            if self.x0_lambdas is not None:
+                hidden_states = self.x0_lambdas[i, 0] * hidden_states + self.x0_lambdas[i, 1] * x0
             hidden_states, present = self.layers[i](
                 hidden_states,
                 position_embeddings,
                 past_key_value=past_key_values[i],
                 use_cache=use_cache,
                 attention_mask=attention_mask,
+                value_embed=ve[i],
             )
+            if self.skip_weights is not None and i < half:
+                skips.append(hidden_states)
             presents.append(present)
             i += 1
         hidden_states = self.norm(hidden_states)

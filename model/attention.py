@@ -90,6 +90,12 @@ class Attention(nn.Module):
             hasattr(torch.nn.functional, "scaled_dot_product_attention")
             and config.flash_attn
         )
+        # embeddings de valeurs (course nanoGPT) : v ← λ0·v + λ1·ve, ve lu dans une table selon le token
+        self.ve_lambdas = (
+            nn.Parameter(torch.tensor([0.5, 0.5]))
+            if getattr(config, "value_embeds", 0)
+            else None
+        )
 
     def forward(
         self,
@@ -100,6 +106,7 @@ class Attention(nn.Module):
         attention_mask=None,
         key_mask=None,
         kv=None,
+        value_embed=None,
     ):
         # Shapes indiquées pour batch=1, seq_len=10
         bsz, seq_len, _ = x.shape  # x : [1, 10, 768]
@@ -116,6 +123,8 @@ class Attention(nn.Module):
         xv = xv.view(
             bsz, seq_len, self.n_local_kv_heads, self.head_dim
         )  # [1, 10, 4, 96]
+        if value_embed is not None:
+            xv = (self.ve_lambdas[0] * xv + self.ve_lambdas[1] * value_embed.view_as(xv)).type_as(xq)
         xq, xk = self.q_norm(xq), self.k_norm(xk)
         cos, sin = position_embeddings
         # cos/sin [seq, dim] en général ; [batch, seq, dim] quand chaque séquence a ses propres positions (MoD)

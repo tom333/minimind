@@ -281,6 +281,11 @@ if __name__ == "__main__":
     parser.add_argument("--decay_ratio", default=0.2, type=float, help="WSD : part finale des steps en décroissance linéaire")
     parser.add_argument("--logit_softcap", default=0.0, type=float, help="Softcap des logits (0 = désactivé, 30 = valeur usuelle)")
     parser.add_argument("--zero_init", default=0, type=int, choices=[0, 1], help="Initialise o_proj et down_proj à 0 (chaque bloc démarre comme l'identité)")
+    parser.add_argument("--value_embeds", default=0, type=int, help="Course nanoGPT : tables d'embedding mêlées aux valeurs des N premiers et N derniers blocs (0 = sans)")
+    parser.add_argument("--x0_mix", default=0, type=int, choices=[0, 1], help="Course nanoGPT : l'entrée x0 mêlée à l'entrée de chaque bloc (poids appris)")
+    parser.add_argument("--unet_skips", default=0, type=int, choices=[0, 1], help="Course nanoGPT : sorties de la première moitié ajoutées aux blocs symétriques")
+    parser.add_argument("--untie", default=0, type=int, choices=[0, 1], help="Tête de sortie séparée de l'embedding (dans AdamW)")
+    parser.add_argument("--fast_lr_ratio", default=1.0, type=float, help="Course nanoGPT : multiplicateur du LR AdamW des tables d'entrée (embedding séparé, tables de valeurs) et des poids de mélange")
     parser.add_argument("--ffn_btt_rank", default=0, type=int, help="FFN à matrices structurées BTT de ce rang (0 = matrices pleines)")
     parser.add_argument("--ffn_btt_mid", default="128,64", type=str, help="Factorisation m1,m2 de la largeur interne du FFN structuré (m1*m2)")
     parser.add_argument("--hidden_act", default="silu", help="Activation du FFN (silu, relu2, gelu…)")
@@ -357,6 +362,9 @@ if __name__ == "__main__":
     os.makedirs(args.save_dir, exist_ok=True)
     arch_overrides = {k: getattr(args, k) for k in ('num_attention_heads', 'num_key_value_heads', 'intermediate_size', 'head_dim') if getattr(args, k) is not None}
     if args.logit_softcap: arch_overrides['logit_softcap'] = args.logit_softcap
+    # course nanoGPT : embeddings de valeurs en U, x0 mêlé à chaque bloc, sauts en U, tête de sortie séparée
+    arch_overrides.update(value_embeds=args.value_embeds, x0_mix=bool(args.x0_mix), unet_skips=bool(args.unet_skips))
+    if args.untie: arch_overrides['tie_word_embeddings'] = False
     if args.ternary: arch_overrides.update(ternary=args.ternary, ternary_hadamard=bool(args.ternary_hadamard))
     if args.int8 == 'auto':  # int8 sans perte et plus rapide (fiche 31) ; noyaux mesurés sur Ampere, en bf16
         ampere = args.device.startswith('cuda') and torch.cuda.is_available() and torch.cuda.get_device_capability() >= (8, 0)
@@ -472,21 +480,27 @@ if __name__ == "__main__":
     Logger(f'train: {len(train_ds)} séquences, total_steps: {total_steps} (~{tokens_seen(total_steps) / 1e6:.0f}M tokens)')
     train_sampler = DistributedSampler(train_ds) if dist.is_initialized() else None
     scaler = torch.amp.GradScaler('cuda', enabled=(args.dtype == 'float16'))
+    for table in getattr(model.model, 'value_embed_tokens', []) if args.from_weight == 'none' else []:  # départ de zéro : à l'échelle des valeurs de l'attention (~0,5), pas 0,02
+        torch.nn.init.normal_(table.weight, std=0.5)
     if args.zero_init:  # sortie de chaque sous-bloc nulle au départ : h + 0 = h
         for n, p in model.named_parameters():
             if n.endswith(('o_proj.weight', 'down_proj.weight')): torch.nn.init.zeros_(p)
     # Muon : matrices des blocs (q/k/v/o, gate/up/down) ; AdamW : embedding (partagé avec lm_head) et normes
     mem_params = [p for n, p in model.named_parameters() if 'mem_' in n]  # table et clés de la mémoire : AdamW, sans decay
     loop_params = [p for n, p in model.named_parameters() if 'loop_gates' in n]  # portes de la boucle : AdamW rapide, sans decay
-    muon_params = [p for n, p in model.named_parameters() if args.optimizer == 'muon' and p.dim() == 2 and 'embed_tokens' not in n and 'mem_' not in n and 'loop_gates' not in n and 'dca_' not in n]
+    muon_params = [p for n, p in model.named_parameters() if args.optimizer == 'muon' and p.dim() == 2 and 'embed_tokens' not in n and 'lm_head' not in n and 'mem_' not in n and 'loop_gates' not in n and 'dca_' not in n]
     # noyaux 3D des matrices structurées (BTT) : Muon appliqué bloc par bloc (trainer/muon.py)
     core_params = [p for p in model.parameters() if args.optimizer == 'muon' and p.dim() == 3]
-    muon_ids = {id(p) for p in muon_params + core_params + mem_params + loop_params}
+    # course nanoGPT : tables d'entrée et poids de mélange appris vite, sans decay (l'embedding seulement s'il est séparé de la tête)
+    fast_keys = ('value_embed_tokens', 'x0_lambdas', 'skip_weights', 've_lambdas') + (('embed_tokens',) if args.untie else ())
+    fast_params = [p for n, p in model.named_parameters() if args.fast_lr_ratio != 1.0 and any(k in n for k in fast_keys)]
+    muon_ids = {id(p) for p in muon_params + core_params + mem_params + loop_params + fast_params}
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and id(p) not in muon_ids and 'dca_' not in n]
     no_decay = [p for n, p in model.named_parameters() if (p.dim() < 2 or 'dca_' in n) and id(p) not in muon_ids]  # poids DCA : sans decay
     optimizer = optim.AdamW([{'params': decay, 'weight_decay': args.weight_decay}, {'params': no_decay, 'weight_decay': 0.0}] + ([{'params': mem_params, 'weight_decay': 0.0, 'lr_ratio': args.memory_lr_ratio}] if mem_params else []), lr=args.learning_rate)
     if count_gate is not None: optimizer.add_param_group({'params': list(count_gate.parameters()), 'weight_decay': 0.0, 'lr_ratio': args.count_gate_lr_ratio})
     if loop_params: optimizer.add_param_group({'params': loop_params, 'weight_decay': 0.0, 'lr_ratio': args.loop_gate_lr_ratio})
+    if fast_params: optimizer.add_param_group({'params': fast_params, 'weight_decay': 0.0, 'lr_ratio': args.fast_lr_ratio})
     optimizers = [optimizer]
     if args.optimizer == 'muon':
         optimizers.append(torch.optim.Muon([{'params': muon_params, 'lr_ratio': args.muon_lr / args.learning_rate}], lr=args.muon_lr, weight_decay=args.weight_decay, ns_steps=args.muon_ns_steps))

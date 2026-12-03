@@ -68,6 +68,12 @@ class MiniMindConfig(PretrainedConfig):
         # Logit softcap (Gemma 2, speedrun) : logits = cap·tanh(logits/cap), borne les scores de sortie.
         # 0 = désactivé (comportement d'origine)
         self.logit_softcap = kwargs.get("logit_softcap", 0.0)
+        # Course nanoGPT (modded-nanogpt) : value_embeds tables d'embedding mêlées aux valeurs de l'attention des
+        # value_embeds premiers et derniers blocs (motif en U) ; x0_mix : l'entrée x0 normalisée mêlée à l'entrée de
+        # chaque bloc ; unet_skips : sorties de la première moitié ajoutées aux blocs symétriques. 0 = origine.
+        self.value_embeds = kwargs.get("value_embeds", 0)
+        self.x0_mix = kwargs.get("x0_mix", False)
+        self.unet_skips = kwargs.get("unet_skips", False)
         # FFN à matrices structurées BTT (cf. feedforward.BTTLinear). rang 0 = matrices pleines (origine).
         # hidden_size = h1*h2 et largeur interne du FFN = m1*m2.
         self.ffn_btt_rank = kwargs.get("ffn_btt_rank", 0)
