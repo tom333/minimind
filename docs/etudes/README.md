@@ -61,6 +61,7 @@ au même titre que les autres.
 | [41](41-passer-la-main.md) | Le pivot passe la main à l'expert | conversations d'appel générées par programme : programmes donnés en français, 0 % → 24 % (pivot seul) → **72 %** (assemblage, l'expert exécution écrit la trace) | gain |
 | [42](42-passer-la-main-au-code.md) | Passer la main à l'expert code | le pivot récite les familles apprises (100 % vues, 0 % nouvelles) ; l'expert code, même dans son format, n'écrit presque aucune fonction juste (2 %, 0 %) : rien à transmettre | négatif |
 | [43](43-expert-code-python-edu.md) | L'expert code nourri à Python-edu | banc HumanEval+ étalonné (SmolLM2-360M 9,8 %, Qwen2.5-Coder-0.5B 19,5 %) ; une session Colab L4 de 180M tokens (8,2 unités) : perte −27 % sur du code jamais lu, HumanEval+ 1,2 % → 4,9 % (p = 0,11) ; mêlé par la porte, le modèle complet n'en profite presque pas (0,6 % → 1,8 %) ; par bascule (l'expert écrit seul le corps), fonctions en français de familles jamais vues : 5 % → **25 %** | gain |
+| [44](44-reecrire-les-poids.md) | Réécrire les poids sans entraînement (d'après Fan et al. 2026) | modification de rang 1, sans gradient : boucles de l'expert −33 % sur HumanEval+ (40 → 27), mais les mêmes 8 problèmes réussis ; le script à l'aveugle ne trouve rien qui tienne, l'éditeur qui lit ses échecs (gabarits « # Your code here » de Python-edu) retire le symptôme, pas l'échec | négatif sur la réussite |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 
