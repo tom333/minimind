@@ -7,8 +7,10 @@
 #   scripts/kaggle.sh etat | sorties              état du dernier lancement / téléchargement de out/ dans out/kaggle/
 #   scripts/kaggle.sh code                        envoie le code enregistré (git archive HEAD) dans un jeu privé ; avec
 #                                                 MINIMIND_KAGGLE_CODE=1, `lancer` l'utilise au lieu de cloner GitHub
-#   MINIMIND_KAGGLE_RUNS='[["nom", "ARGS"], …]' scripts/kaggle.sh lancer paralleles NOM
-#                                                 plusieurs entraînements en même temps, une carte chacun
+#   MINIMIND_KAGGLE_RUNS='[["nom", "ARGS", "corpus"], …]' scripts/kaggle.sh lancer paralleles NOM
+#                                                 plusieurs entraînements en même temps, une carte chacun ; « corpus »
+#                                                 (facultatif) choisit le cache de tokens du run parmi ceux du jeu de
+#                                                 données (les autres y sont ajoutés par MINIMIND_KAGGLE_EXTRA)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KAGGLE="uv run --quiet kaggle"

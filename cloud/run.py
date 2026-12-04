@@ -26,6 +26,18 @@ def sh(cmd, check=True):
     return subprocess.run(PIPEFAIL + cmd, shell=True, check=check, executable="/bin/bash").returncode
 
 
+def start_weights(argv):
+    """« --from_dir auto » : remplacé par le dossier des poids de départ, cherchés dans les entrées."""
+    if "--from_dir" in argv and argv[argv.index("--from_dir") + 1] == "auto":
+        weight = argv[argv.index("--from_weight") + 1]
+        found = glob.glob(f"{INPUT}/**/{weight}_[0-9]*.pth", recursive=True)  # pas les points de reprise (_resume.pth)
+        if not found:
+            sys.exit(f"Poids de départ {weight}_*.pth introuvables dans {INPUT}")
+        argv[argv.index("--from_dir") + 1] = os.path.dirname(found[0])
+        print("poids de départ :", found[0], flush=True)
+    return argv
+
+
 def cuda_ok(python):
     return sh(f"{python} -c 'import torch, sys; print(torch.__version__, torch.cuda.is_available()); "
               f"sys.exit(0 if torch.cuda.is_available() and hasattr(torch.optim, \"Muon\") else 1)'", check=False) == 0
@@ -70,7 +82,7 @@ if not cuda_ok(python):
 if CONFIG["mode"] in ("train", "paralleles"):
     # ajustement (--task sft) : un fichier de conversations (CONFIG["sft_file"]) au lieu de tokens en cache
     sft_file = CONFIG.get("sft_file", "")
-    caches = glob.glob(f"{INPUT}/**/{sft_file}" if sft_file else f"{INPUT}/**/*.train_rand2000.npy", recursive=True)
+    caches = sorted(glob.glob(f"{INPUT}/**/{sft_file}" if sft_file else f"{INPUT}/**/*.train_rand2000.npy", recursive=True))
     # le code décompressé contient le tokenizer d'origine de MiniMind (6 400 tokens) dans model/ : ce n'est pas le nôtre
     tokenizers = [t for t in glob.glob(f"{INPUT}/**/tokenizer.json", recursive=True) if not any(t.startswith(tree + "/") for tree in trees)]
     if not caches or not tokenizers:
@@ -97,26 +109,25 @@ if CONFIG["mode"] in ("diagnostic", "bench"):
     for dtype in CONFIG.get("dtypes", ["bfloat16", "float16"]):
         sh(f"{env} {python} bench_speed.py --dtype {dtype} {only} 2>&1 | grep --line-buffered -v Warning | tee {OUT}/bench_{dtype}.log", check=False)
 elif CONFIG["mode"] == "paralleles":  # plusieurs entraînements en même temps, une carte chacun
+    cmds = []  # tout est résolu (corpus, poids de départ) avant le premier lancement
+    for i, (name, run_args, *corpus) in enumerate(CONFIG["runs"]):
+        # troisième élément facultatif : le corpus de ce run, parmi les caches de tokens des entrées (sinon le premier)
+        mine = [c for c in caches if os.path.basename(c).startswith(corpus[0] + ".jsonl.")] if corpus else caches
+        if not mine:
+            sys.exit(f"Corpus {corpus[0]} introuvable parmi {caches}")
+        run_args = " ".join(start_weights(run_args.split()))
+        cmds.append(f"CUDA_VISIBLE_DEVICES={i} MINIMIND_MLFLOW_URI={CONFIG.get('mlflow_uri', '')} {python} -u train_pretrain.py "
+                    f"--data_path {mine[0][: -len('.train_rand2000.npy')]} --tokenizer_path {tokenizer_path} --save_dir {OUT} --save_resume 0 "
+                    f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep --line-buffered -v Warning > {OUT}/{name}.log")
     procs = []
-    for i, (name, run_args) in enumerate(CONFIG["runs"]):
-        cmd = (f"CUDA_VISIBLE_DEVICES={i} MINIMIND_MLFLOW_URI={CONFIG.get('mlflow_uri', '')} {python} -u train_pretrain.py "
-               f"--data_path {data_path} --tokenizer_path {tokenizer_path} --save_dir {OUT} --save_resume 0 "
-               f"--max_hours {CONFIG.get('max_hours', 8)} --save_weight {name} {run_args} 2>&1 | grep --line-buffered -v Warning > {OUT}/{name}.log")
+    for cmd in cmds:
         print(f"\n$ {cmd}", flush=True)
         procs.append(subprocess.Popen(PIPEFAIL + cmd, shell=True, executable="/bin/bash"))
     print("codes de sortie :", [p.wait() for p in procs], flush=True)
 elif CONFIG["mode"] == "cmd":  # commande libre dans trainer/ avec l'environnement du dépôt (diagnostics)
     sh(f"{env} {python} {' '.join(CONFIG['args'])} 2>&1 | grep --line-buffered -v Warning | tee {OUT}/{CONFIG['name']}.log", check=False)
 else:
-    argv = list(CONFIG["args"])
-    if "--from_dir" in argv and argv[argv.index("--from_dir") + 1] == "auto":  # poids de départ : cherchés dans les entrées
-        weight = argv[argv.index("--from_weight") + 1]
-        found = glob.glob(f"{INPUT}/**/{weight}_[0-9]*.pth", recursive=True)  # pas les points de reprise (_resume.pth)
-        if not found:
-            sys.exit(f"Poids de départ {weight}_*.pth introuvables dans {INPUT}")
-        argv[argv.index("--from_dir") + 1] = os.path.dirname(found[0])
-        print("poids de départ :", found[0], flush=True)
-    args = " ".join(argv)
+    args = " ".join(start_weights(list(CONFIG["args"])))
     try:  # suivi dans MLflow seulement si le serveur est joignable depuis cette machine
         import urllib.request
 

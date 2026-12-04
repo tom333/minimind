@@ -106,17 +106,18 @@ print(json.dumps(out))
 
 OUTPUTS = PROGRAMS.replace(
     "out.append(run.returncode == 0)",
-    "out.append(run.stdout.strip().splitlines()[-1][:2000] if run.returncode == 0 and run.stdout.strip() else None)",
+    "out.append(run.stdout.strip().splitlines()[-1][:MAXCHARS] if run.returncode == 0 and run.stdout.strip() else None)",
 ).replace("out.append(False)", "out.append(None)")
 
 
-def run_outputs(programs, timeout=5):
-    """Dernière ligne affichée par chaque programme (None s'il échoue), exécutés dans le bac à sable."""
+def run_outputs(programs, timeout=5, limit=2000):
+    """Dernière ligne affichée par chaque programme, coupée à `limit` caractères (None s'il échoue), exécutés dans le
+    bac à sable."""
     with tempfile.TemporaryDirectory() as folder:
         with open(os.path.join(folder, "programs.json"), "w") as f:
             json.dump(programs, f)
         with open(os.path.join(folder, "runner.py"), "w") as f:
-            f.write(OUTPUTS.replace("TIMEOUT", str(timeout)))
+            f.write(OUTPUTS.replace("TIMEOUT", str(timeout)).replace("MAXCHARS", str(limit)))
         os.chmod(folder, 0o755)
         out = subprocess.run(
             [
