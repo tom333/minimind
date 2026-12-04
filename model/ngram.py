@@ -25,7 +25,12 @@ class NgramEmbedding(nn.Module):
         # nom en "mem_" : paramètre exclu de Muon et du weight decay (table à accès épars)
         if not self.external:
             self.mem_ngram = nn.Parameter(torch.randn(len(self.orders) * self.rows, config.ngram_dim) * 0.02)
-        self.proj = nn.Linear(len(self.orders) * config.ngram_dim, config.hidden_size, bias=False)
+        width = (len(self.orders) + len(getattr(config, "ngram_skips", ()))) * config.ngram_dim
+        self.proj = nn.Linear(width, config.hidden_size, bias=False)
+        # injection à la sortie : les mêmes vecteurs, ajoutés juste avant la normalisation finale (départ à zéro)
+        self.proj_out = nn.Linear(width, config.hidden_size, bias=False) if getattr(config, "ngram_out", False) else None
+        if self.proj_out is not None:
+            nn.init.zeros_(self.proj_out.weight)
 
     def forward(self, input_ids, vec=None):
         if self.external:
@@ -49,12 +54,14 @@ class NgramEmbedding(nn.Module):
 # un second moment par ligne. Mémoire : la table et une valeur par ligne, ni gradient complet ni états par élément.
 # Signe haché (±1 par n-gramme) : deux n-grammes qui partagent une ligne s'annulent en partie au lieu de s'ajouter.
 class NgramTable:
-    def __init__(self, orders, rows, dim, device, beta2=0.95, eps=1e-8, store=None):
+    def __init__(self, orders, rows, dim, device, beta2=0.95, eps=1e-8, store=None, skips=()):
         # store : où vit la table (« cpu » : en RAM, seules les lignes lues passent sur la carte à chaque pas)
-        self.orders, self.rows, self.dim = tuple(orders), rows, dim
+        # skips : n-grammes à trous, une table par écart k (le token t et le token t-k, sans ceux d'entre eux)
+        self.orders, self.skips, self.rows, self.dim = tuple(orders), tuple(skips), rows, dim
         self.store = torch.device(store or device)
-        self.table = torch.randn(len(self.orders) * rows, dim, device=self.store) * 0.02
-        self.v = torch.zeros(len(self.orders) * rows, device=self.store)
+        n_tables = len(self.orders) + len(self.skips)
+        self.table = torch.randn(n_tables * rows, dim, device=self.store) * 0.02
+        self.v = torch.zeros(n_tables * rows, device=self.store)
         self.beta2, self.eps = beta2, eps
 
     def index(self, input_ids):
@@ -66,6 +73,11 @@ class NgramTable:
             if n in self.orders:
                 idx.append(h % self.rows + self.orders.index(n) * self.rows)
                 sign.append(1.0 - 2.0 * ((h // self.rows) % 2).float())
+        for j, k in enumerate(self.skips):
+            far = F.pad(input_ids.long()[:, :-k], (k, 0))  # token de la position t-k ; 0 avant le début
+            h = (input_ids.long() * 1000003 + far * 7919 + 100 + k) % 2147483647
+            idx.append(h % self.rows + (len(self.orders) + j) * self.rows)
+            sign.append(1.0 - 2.0 * ((h // self.rows) % 2).float())
         return torch.stack(idx, -1), torch.stack(sign, -1)
 
     def lookup(self, idx, sign):

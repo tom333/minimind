@@ -349,6 +349,8 @@ class MiniMindModel(nn.Module):
                 skips.append(hidden_states)
             presents.append(present)
             i += 1
+        if self.ngram is not None and self.ngram.proj_out is not None:  # n-grammes aussi juste avant la sortie
+            hidden_states = hidden_states + self.ngram.proj_out(kwargs["ngram_vec"])
         hidden_states = self.norm(hidden_states)
         aux_loss = sum(
             [l.mlp.aux_loss for l in self.layers if isinstance(l.mlp, MOEFeedForward)]

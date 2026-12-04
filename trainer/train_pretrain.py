@@ -354,6 +354,8 @@ if __name__ == "__main__":
     parser.add_argument("--ngram_table_rows", default=0, type=int, help="Course nanoGPT : grande table de n-grammes tenue hors du modèle, lignes par ordre (0 = table interne)")
     parser.add_argument("--ngram_table_lr_ratio", default=20.0, type=float, help="Multiplicateur du taux d'apprentissage de la grande table de n-grammes")
     parser.add_argument("--ngram_table_store", default="", type=str, help="Où vit la grande table : vide = sur la carte, « cpu » = en RAM")
+    parser.add_argument("--ngram_skips", default="", type=str, help="N-grammes à trous de la grande table : écarts k, ex. '2' (vide = aucun)")
+    parser.add_argument("--ngram_out", default=0, type=int, choices=[0, 1], help="Vecteurs de n-grammes ajoutés aussi juste avant la sortie")
     parser.add_argument("--ngram_surprise", default=0.0, type=float, help="Écriture par la surprise : pas des lignes × (loss du token / loss moyenne), borné à cette valeur (0 = sans)")
     parser.add_argument("--detailed_eval", default=0, type=int, choices=[0, 1], help="Évaluation détaillée en fin de run (par source, par fréquence de token)")
     parser.add_argument("--optimizer", default="adamw", choices=["adamw", "muon"], help="muon = Muon pour les matrices des blocs + AdamW pour le reste")
@@ -395,7 +397,8 @@ if __name__ == "__main__":
     if args.dca_k: arch_overrides.update(dca_k=args.dca_k)
     if args.loop_layers: arch_overrides.update(loop_layers=tuple(int(v) for v in args.loop_layers.split(',')), loop_count=args.loop_count, loop_gated=bool(args.loop_gated))
     if args.grid_layers: arch_overrides.update(grid_layers=tuple(int(v) for v in args.grid_layers.split(',')), grid_count=args.grid_count, grid_features=args.grid_features)
-    if args.ngram_orders: arch_overrides.update(ngram_orders=tuple(int(v) for v in args.ngram_orders.split(',')), ngram_rows=args.ngram_rows, ngram_dim=args.ngram_dim, ngram_external=bool(args.ngram_table_rows))
+    if args.ngram_orders: arch_overrides.update(ngram_orders=tuple(int(v) for v in args.ngram_orders.split(',')), ngram_rows=args.ngram_rows, ngram_dim=args.ngram_dim, ngram_external=bool(args.ngram_table_rows),
+                                                   ngram_skips=tuple(int(v) for v in args.ngram_skips.split(',') if v), ngram_out=bool(args.ngram_out))
     if args.ffn_btt_rank: arch_overrides.update(ffn_btt_rank=args.ffn_btt_rank, ffn_btt_mid=tuple(int(v) for v in args.ffn_btt_mid.split(',')))
     arch_overrides['vocab_size'] = len(AutoTokenizer.from_pretrained(args.tokenizer_path))
     if args.mask_token:  # la diffusion lit MASK_ID dans son module à chaque appel
@@ -428,7 +431,7 @@ if __name__ == "__main__":
     if args.ngram_table_rows:  # grande table hors du modèle (model/ngram.py:NgramTable), lue et mise à jour par la boucle
         assert args.ngram_orders, "--ngram_table_rows demande --ngram_orders"
         ngram_table = NgramTable([int(v) for v in args.ngram_orders.split(',')], args.ngram_table_rows, args.ngram_dim, args.device,
-                                 store=args.ngram_table_store or None)
+                                 store=args.ngram_table_store or None, skips=[int(v) for v in args.ngram_skips.split(',') if v])
         Logger(f"Table de n-grammes externe : {ngram_table.table.numel() / 1e6:.0f}M paramètres ({ngram_table.table.numel() * 4 / 1e9:.1f} Go, {ngram_table.store})")
     pad_id, best, sft_lengths = tokenizer.pad_token_id, {'val_loss': float('inf'), 'step': 0}, None
     # tokens déjà en cache (.npy) : inutile de relire et de convertir tout le corpus (plusieurs Go, plusieurs minutes)

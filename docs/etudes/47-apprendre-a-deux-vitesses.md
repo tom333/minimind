@@ -40,6 +40,19 @@ L'écart tient jusqu'à ~110M tokens puis se resserre pendant la descente finale
 sur 50M) : ce n'est pas un simple démarrage plus rapide. La pile 6 atteint la loss finale de la référence à ~150M
 tokens au lieu de 200M (×1,34), soit ~63 min au lieu de ~84 à débit égal.
 
+### Variantes du mécanisme (50M tokens, face à la pile 6)
+
+| Variante | Loss | Débit | Temps pour la loss de la référence | Facteur |
+|---|---|---|---|---|
+| Pile 6 (bi- et trigrammes, 64 valeurs par ligne) | 3,343 | 35,0k tokens/s | 17,1 min | ×1,41 |
+| V1 : lignes de 256 valeurs, quatre fois moins nombreuses | 3,337 | 30,9k | 19,2 min | ×1,25 |
+| V2 : vecteurs ajoutés aussi avant la sortie (`--ngram_out`) | 3,338 | 32,8k | 18,0 min | ×1,34 |
+| V3 : bi-, tri- et 4-grammes, mémoire égale | 3,339 | 33,6k | 17,6 min | ×1,36 |
+| V4 : + n-gramme à trous (t, t−2), mémoire égale (`--ngram_skips 2`) | 3,340 | 33,8k | 17,6 min | ×1,37 |
+
+Toutes les variantes restent dans le bruit en loss (−0,003 à −0,006) et coûtent un peu de débit : la pile 6 reste
+la plus rapide en temps réel. Le mécanisme est saturé sous cette forme.
+
 ## Conclusion
 
 - **La mémoire hors carte marche** : 2,1 milliards de paramètres en RAM, presque sans coût de temps ; c'est la voie

@@ -90,6 +90,8 @@ class MiniMindConfig(PretrainedConfig):
         self.ngram_rows = kwargs.get("ngram_rows", 262144)
         self.ngram_dim = kwargs.get("ngram_dim", 64)
         self.ngram_external = kwargs.get("ngram_external", False)  # table tenue hors du modèle (NgramTable)
+        self.ngram_skips = tuple(kwargs.get("ngram_skips", ()))  # n-grammes à trous : (t, t-k) pour chaque k
+        self.ngram_out = kwargs.get("ngram_out", False)  # vecteurs de n-grammes ajoutés aussi avant la sortie
         # Grilles 3D à la place du FFN (cf. grid.GridFFN) dans les blocs listés. () = aucune (origine).
         self.grid_layers = tuple(kwargs.get("grid_layers", ()))
         self.grid_count = kwargs.get("grid_count", 16)  # grilles lues par bloc
