@@ -26,6 +26,20 @@ Durée : ~26 min par essai, la table en RAM ne ralentit presque pas (7 min pour 
 sur la carte). E1 atteint la loss finale de la référence vers 35M tokens au lieu de 50M (~1,4 fois moins de données,
 sans compter le refroidissement du taux qui lui manque à ce point).
 
+### Essai long : le gain tient-il ?
+
+Pile 6 sur 200M tokens (84 min), face à la référence au même calendrier (étude `regime`, 3,120) :
+
+| Tokens lus | 21,8M | 43,5M | 87M | 109M | 131M | 152M | 174M | 200M |
+|---|---|---|---|---|---|---|---|---|
+| Référence | 3,937 | 3,720 | 3,515 | 3,433 | 3,339 | 3,251 | 3,175 | 3,120 |
+| Pile 6 | 3,766 | 3,541 | 3,337 | 3,260 | 3,183 | 3,111 | 3,051 | 3,007 |
+| Écart | −0,17 | −0,18 | −0,18 | −0,17 | −0,16 | −0,14 | −0,12 | −0,11 |
+
+L'écart tient jusqu'à ~110M tokens puis se resserre pendant la descente finale du taux, et finit à −0,113 (−0,119
+sur 50M) : ce n'est pas un simple démarrage plus rapide. La pile 6 atteint la loss finale de la référence à ~150M
+tokens au lieu de 200M (×1,34), soit ~63 min au lieu de ~84 à débit égal.
+
 ## Conclusion
 
 - **La mémoire hors carte marche** : 2,1 milliards de paramètres en RAM, presque sans coût de temps ; c'est la voie
