@@ -354,6 +354,7 @@ if __name__ == "__main__":
     parser.add_argument("--ngram_table_rows", default=0, type=int, help="Course nanoGPT : grande table de n-grammes tenue hors du modèle, lignes par ordre (0 = table interne)")
     parser.add_argument("--ngram_table_lr_ratio", default=20.0, type=float, help="Multiplicateur du taux d'apprentissage de la grande table de n-grammes")
     parser.add_argument("--ngram_table_store", default="", type=str, help="Où vit la grande table : vide = sur la carte, « cpu » = en RAM")
+    parser.add_argument("--neutral_start", default=0, type=int, choices=[0, 1], help="Reprise d'un modèle entraîné : tables de valeurs, sauts en U et projection des n-grammes partent neutres ; l'embedding garde son taux")
     parser.add_argument("--ngram_skips", default="", type=str, help="N-grammes à trous de la grande table : écarts k, ex. '2' (vide = aucun)")
     parser.add_argument("--ngram_out", default=0, type=int, choices=[0, 1], help="Vecteurs de n-grammes ajoutés aussi juste avant la sortie")
     parser.add_argument("--ngram_surprise", default=0.0, type=float, help="Écriture par la surprise : pas des lignes × (loss du token / loss moyenne), borné à cette valeur (0 = sans)")
@@ -508,7 +509,16 @@ if __name__ == "__main__":
     Logger(f'train: {len(train_ds)} séquences, total_steps: {total_steps} (~{tokens_seen(total_steps) / 1e6:.0f}M tokens)')
     train_sampler = DistributedSampler(train_ds) if dist.is_initialized() else None
     scaler = torch.amp.GradScaler('cuda', enabled=(args.dtype == 'float16'))
-    for table in getattr(model.model, 'value_embed_tokens', []) if args.from_weight == 'none' else []:  # départ de zéro : à l'échelle des valeurs de l'attention (~0,5), pas 0,02
+    if args.neutral_start:  # modules ajoutés à un modèle entraîné : sortie inchangée au départ, ils apprennent ensuite
+        with torch.no_grad():
+            for block in model.model.layers:
+                if getattr(block.self_attn, 've_lambdas', None) is not None:
+                    block.self_attn.ve_lambdas.copy_(torch.tensor([1.0, 0.0]))
+            if getattr(model.model, 'skip_weights', None) is not None:
+                model.model.skip_weights.zero_()
+            if getattr(model.model, 'ngram', None) is not None:
+                torch.nn.init.zeros_(model.model.ngram.proj.weight)
+    for table in getattr(model.model, 'value_embed_tokens', []) if args.from_weight == 'none' or args.neutral_start else []:  # départ de zéro : à l'échelle des valeurs de l'attention (~0,5), pas 0,02
         torch.nn.init.normal_(table.weight, std=0.5)
     if args.zero_init:  # sortie de chaque sous-bloc nulle au départ : h + 0 = h
         for n, p in model.named_parameters():
@@ -520,7 +530,7 @@ if __name__ == "__main__":
     # noyaux 3D des matrices structurées (BTT) : Muon appliqué bloc par bloc (trainer/muon.py)
     core_params = [p for p in model.parameters() if args.optimizer == 'muon' and p.dim() == 3]
     # course nanoGPT : tables d'entrée et poids de mélange appris vite, sans decay (l'embedding seulement s'il est séparé de la tête)
-    fast_keys = ('value_embed_tokens', 'x0_lambdas', 'skip_weights', 've_lambdas') + (('embed_tokens',) if args.untie else ())
+    fast_keys = ('value_embed_tokens', 'x0_lambdas', 'skip_weights', 've_lambdas') + (('embed_tokens',) if args.untie and not args.neutral_start else ())
     fast_params = [p for n, p in model.named_parameters() if args.fast_lr_ratio != 1.0 and any(k in n for k in fast_keys)]
     muon_ids = {id(p) for p in muon_params + core_params + mem_params + loop_params + fast_params}
     decay = [p for n, p in model.named_parameters() if p.dim() >= 2 and id(p) not in muon_ids and 'dca_' not in n]

@@ -16,7 +16,7 @@
 # (après `colab drivemount -s minimind`), ce qui fait survivre le point de reprise à la perte de la machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-S=minimind; DRIVE=/content/drive/MyDrive/minimind
+S=${MINIMIND_COLAB_SESSION:-minimind}; DRIVE=/content/drive/MyDrive/minimind
 OUT=${MINIMIND_COLAB_OUT:-/content/out}; INPUT=${MINIMIND_COLAB_INPUT:-/content/data}
 [ "${MINIMIND_COLAB_DRIVE:-0}" = 1 ] && { OUT=$DRIVE/out; INPUT=$DRIVE/data; }  # données lues et sorties écrites sur Drive
  CORPUS=${MINIMIND_KAGGLE_CORPUS:-pretrain_fr65}
