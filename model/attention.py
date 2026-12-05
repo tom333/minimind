@@ -24,6 +24,30 @@ def repeat_kv(x: torch.Tensor, n_rep: int) -> torch.Tensor:
     )
 
 
+class StaticKV:
+    """Cache d'attention d'une couche, réservé d'avance pour `size` positions ([lot, têtes K/V, positions, dim]) : les
+    K/V des nouveaux tokens y sont écrits sur place, le passé n'est jamais recopié (le cache ordinaire, un tuple, est
+    recopié en entier à chaque token, puis répété pour chaque tête Q). Pour l'écriture par lots (trainer/evolution.py)."""
+
+    def __init__(self, size):
+        self.size, self.n, self.k, self.v = size, 0, None, None
+
+    def write(self, xk, xv):
+        """xk, xv : [lot, nouveaux tokens, têtes K/V, dim]. Rend K et V de toutes les positions écrites (des vues)."""
+        if self.k is None:
+            self.k = xk.new_zeros(xk.shape[0], xk.shape[2], self.size, xk.shape[3])
+            self.v = torch.zeros_like(self.k)
+        m = xk.shape[1]
+        self.k[:, :, self.n : self.n + m] = xk.transpose(1, 2)
+        self.v[:, :, self.n : self.n + m] = xv.transpose(1, 2)
+        self.n += m
+        return self.k[:, :, : self.n], self.v[:, :, : self.n]
+
+    def keep(self, rows):
+        """Ne garde que ces lignes du lot (les écritures finies le quittent)."""
+        self.k, self.v = self.k[rows], self.v[rows]
+
+
 # -------------------------------------------------------------------------------------
 # Attention : les tokens échangent de l'information
 # -------------------------------------------------------------------------------------
@@ -129,6 +153,10 @@ class Attention(nn.Module):
         cos, sin = position_embeddings
         # cos/sin [seq, dim] en général ; [batch, seq, dim] quand chaque séquence a ses propres positions (MoD)
         xq, xk = apply_rotary_pos_emb(xq, xk, cos, sin, unsqueeze_dim=cos.dim() - 1)  # position via rotation
+        if isinstance(past_key_value, StaticKV):  # cache réservé d'avance : écrit sur place, rien n'est recopié
+            assert key_mask is None and kv is None, "cache réservé : ni Mixture-of-Depths ni DeepCrossAttention"
+            output = self.static_attention(xq, xk, xv, past_key_value, attention_mask)
+            return self.resid_dropout(self.o_proj(self.sub_norm(output))), past_key_value
         # KV-cache : on concatène K/V du passé avec ceux des nouveaux tokens
         if past_key_value is not None:
             xk = torch.cat([past_key_value[0], xk], dim=1)
@@ -186,3 +214,19 @@ class Attention(nn.Module):
         )  # recolle les têtes → [1, 10, 768]
         output = self.resid_dropout(self.o_proj(self.sub_norm(output)))  # mélange final des têtes
         return output, past_kv
+
+    def static_attention(self, xq, xk, xv, cache, attention_mask):
+        """Le chemin manuel ci-dessus, avec un cache réservé d'avance : les têtes Q qui partagent une tête K/V la lisent
+        ensemble ([lot, têtes K/V, n_rep × tokens, dim]), sans répéter K et V. Rend [lot, tokens, têtes × dim]."""
+        bsz, seq_len = xq.shape[:2]
+        keys, values = cache.write(xk, xv)  # [lot, têtes K/V, positions écrites, dim]
+        q = xq.transpose(1, 2).reshape(bsz, self.n_local_kv_heads, self.n_rep * seq_len, self.head_dim)
+        scores = (q @ keys.transpose(-2, -1)).float() / math.sqrt(self.head_dim)
+        scores = scores.view(bsz, self.n_local_kv_heads, self.n_rep, seq_len, -1)
+        if self.is_causal and seq_len > 1:  # les nouveaux tokens ne voient pas ceux qui les suivent
+            scores[..., -seq_len:] += torch.full((seq_len, seq_len), float("-inf"), device=scores.device).triu(1)
+        if attention_mask is not None:  # remplissage : ignoré
+            scores += (1.0 - attention_mask[:, None, None, None, :]) * -1e9
+        weights = self.attn_dropout(F.softmax(scores, dim=-1).type_as(q))
+        output = weights.view(bsz, self.n_local_kv_heads, self.n_rep * seq_len, -1) @ values
+        return output.view(bsz, self.n_local_heads, seq_len, self.head_dim).transpose(1, 2).reshape(bsz, seq_len, -1)

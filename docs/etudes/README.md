@@ -65,6 +65,7 @@ au même titre que les autres.
 | [45](45-verifier-et-cadrer.md) | Vérifier son code et cadrer les modèles (à la CrewAI) | candidats vérifiés sur les exemples de l'énoncé : HumanEval+ 4,9 % → 7,9 %, MBPP+ 11,3 % → 18,8 % ; atelier à rôles fixes : familles vues 68 % → 83 %, nouvelles 25 % → 28 % ; l'analyste ramène chaque demande nouvelle à une famille apprise, et le pivot ne sait pas juger un résultat | gain / diagnostic |
 | [46](46-apprendre-plus-vite.md) | Apprendre plus vite : les ingrédients de la course nanoGPT | embeddings de valeurs, sauts en U, tête séparée et tables de n-grammes apprises vite : −0,084 à 50M tokens (71M), autant que le 150M en ~25 min au lieu de 46,5 ; sans le groupe rapide, rien ; pas le gain radical visé (0,1) | gain partiel |
 | [47](47-apprendre-a-deux-vitesses.md) | Apprendre à deux vitesses : une mémoire écrite vite, en RAM | table de n-grammes de 2,1 milliards de paramètres en RAM, presque sans coût de temps : −0,128 par rapport à la référence (~1,4 fois moins de données) ; la taille sature, la mémoire à adresses apprises n'ajoute rien, l'écriture par la surprise nuit | gain partiel |
+| [48](48-ecrire-en-voyant.md) | Écrire en voyant : Python note chaque ligne pendant l'écriture | 30 000 fonctions réelles, chaque ligne suivie de son effet calculé par Python ; HumanEval+ 3,7 % avec Python dans la boucle, autant que le témoin sans notes et sous l'expert de départ (4,9 %) : le modèle voit ses erreurs mais n'a jamais appris à corriger | négatif |
 
 ## Le chemin parcouru, à budget égal (50M tokens)
 

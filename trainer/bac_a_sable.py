@@ -98,7 +98,7 @@ for program in json.load(open("/w/programs.json")):
     try:
         run = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, timeout=TIMEOUT, preexec_fn=limits)
         out.append(run.returncode == 0)
-    except (subprocess.TimeoutExpired, OSError, MemoryError):
+    except (subprocess.TimeoutExpired, OSError, MemoryError, ValueError):  # ValueError : programme impossible à lancer (octet nul) ou sortie illisible
         out.append(False)
 print(json.dumps(out))
 """

@@ -4,7 +4,7 @@ from torch import nn
 from transformers import GenerationMixin, PreTrainedModel
 from transformers.modeling_outputs import MoeCausalLMOutputWithPast
 
-from .attention import Attention, repeat_kv  # noqa: F401  (ré-exportés)
+from .attention import Attention, StaticKV, repeat_kv  # noqa: F401  (ré-exportés)
 from .config import MiniMindConfig
 from .feedforward import FeedForward, MOEFeedForward
 from .grid import GridFFN
@@ -258,9 +258,8 @@ class MiniMindModel(nn.Module):
         past_key_values = past_key_values or [None] * len(self.layers)
         # start_pos = nb de tokens déjà dans le KV-cache → les nouveaux tokens reçoivent
         # la bonne position RoPE (et pas 0)
-        start_pos = (
-            past_key_values[0][0].shape[1] if past_key_values[0] is not None else 0
-        )
+        first = past_key_values[0]
+        start_pos = first.n if isinstance(first, StaticKV) else first[0].shape[1] if first is not None else 0
         hidden_states = self.embed_tokens(input_ids)  # ids → vecteurs [B, T, 768]
         if patch_size > 1:
             # Entraînement par paquets (Patch-Level Training, Shao et al., ICLR 2025) : chaque position lit la moyenne des
