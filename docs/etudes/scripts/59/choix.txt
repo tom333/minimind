@@ -46,3 +46,16 @@ l'expert, le meilleur génome de la fusion (seulement si la série a sa note fin
 Lecture sans verdict : glouton juste, plafond à 11, part des tirages justes, par bibliothèque. Essai à blanc sur
 processeur (3 problèmes, expert) : 0 juste ; l'expert y recopie des imports et le cadre de l'énoncé, attendu proche
 de zéro à cette taille.
+
+Ajout du 07 décembre 2026 à 09:59:29, avant toute mesure de ces deux lectures (bancs en construction sur processeur, rien de lu) :
+1. Niche « analyse de données » (corpus/donnees.py : tableaux de la vie courante tirés au hasard, questions par
+   gabarits, réponses calculées par la référence pandas dans le bac à sable, aucun modèle ; accord de l'utilisateur) :
+   étalonnage (etalonner_donnees.py) sur les 200 premières tâches, réponse gloutonne et 4 tirages, par l'expert puis
+   par le meilleur génome ; lecture sans verdict : tâches entièrement réussies, par domaine. Essai à blanc (expert,
+   processeur, 3 tâches d'un fichier d'essai) : 1 réussie.
+2. Banc « une fonction dans un vrai module » (corpus/modules.py, fichiers 80 à 239, jamais lus ; taille donnée par
+   le journal de construction) : première lecture (lancer_modules.sh, modules_bilan.py) sur les 100 premiers
+   problèmes, réponse gloutonne et 10 tirages (verifier.py modules), par l'expert puis par le meilleur génome ;
+   lecture sans verdict : glouton, « premier » et plafond à 11, problèmes dont un candidat passe les exemples.
+Les deux après DS-1000, aucune passe après 15 h 45. But : étalonner les marches vers les vrais cas (une niche
+n'apprend de ses succès que s'il y en a), pas juger la fusion.
