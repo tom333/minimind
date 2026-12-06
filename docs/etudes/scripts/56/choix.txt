@@ -1,0 +1,27 @@
+Étude 56 : choix écrits avant toute mesure, le 2026-12-06 20:14:11
+
+Question : deux experts entraînés à part font-ils mieux ensemble que l'un des deux tirant davantage ? L'expert code
+écrit, Python exécute les exemples de l'énoncé, la lignée « corriger 2 » de la fiche 50
+(out/evolution/niches_s1_temoin2_1024.pth : 63,6 % sur la tâche corriger, bogues injectés d'un seul changement)
+répare les brouillons qui échouent. Aucun entraînement.
+- Brouillons : parmi le glouton et les 10 premiers tirages de l'expert (passes à 100 tirages), les textes distincts
+  qui ratent les exemples de l'énoncé. Problèmes sans exemple lisible : pas de réparation.
+- Invite du correcteur, format appris par la lignée (corpus/taches.py, fix) : « # Buggy version », énoncé et
+  brouillon, « # <appel> returns <valeur> instead of <attendu> » (ou « raises <erreur> instead of returning ») pour
+  le premier exemple qui échoue, exécuté dans le bac à sable, « # Fixed version », énoncé. Brouillon qui ne compile
+  pas : « raises SyntaxError ».
+- Une réparation tirée par brouillon (T 0,8, top-p 0,95, 256 tokens, graine 0), comme un candidat ordinaire. Un essai
+  à blanc de mécanique sur 6 problèmes MBPP+ (processeur, réponses gloutonnes, aucune ne passait) a montré que la
+  réparation gloutonne recopie le brouillon 3 fois sur 4 : d'où le tirage. Aucun autre réglage.
+- Témoin : l'expert de départ dans le rôle du correcteur, mêmes invites, même graine.
+- Mesures, par banc (MBPP+, HumanEval+, banc maison) : réparations qui passent les exemples, justes, identiques au
+  brouillon ; règle « premier » et plafond de l'union (11 candidats ordinaires puis les réparations) contre autant
+  de candidats ordinaires, problème par problème (11 + nombre de réparations, pris dans les 100 tirages) ; problèmes
+  nouveaux (aucun juste parmi les 101 ordinaires) ; minutes de carte.
+- Verdict, sur la somme MBPP+ et HumanEval+, test du signe bilatéral sur les problèmes discordants : « la réparation
+  aide » si « premier » de l'union (lignée corriger) bat « premier » d'autant de candidats ordinaires avec p < 0,05 ;
+  « le spécialiste compte » si l'union avec la lignée bat l'union avec l'expert en correcteur, p < 0,05. Sinon négatif.
+
+Resserrement, écrit le 2026-12-06 20:17:46, avant toute mesure : le banc maison n'est pas mesuré cette nuit
+(essai en fin de file, bancs publics seulement). Second essai à blanc de mécanique (3 problèmes HumanEval+, tirage) :
+la lignée recopie encore 26 brouillons sur 33 ; rien n'est changé à la méthode.
