@@ -120,6 +120,7 @@ def constants(fn):
 
 def pick(src, seed=0):
     """La fonction à retirer d'un module réel et ce qu'il faut pour l'essayer ; None si le module ne s'y prête pas."""
+    src = src.replace("\r\n", "\n").replace("\r", "\n")  # fins de ligne Windows ou anciennes : celles d'Unix
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -204,14 +205,12 @@ def scan(job):
 
 
 def files(spec):
-    """Fichiers d'origine du corpus (codeparrot/github-code-clean) : « 80-239 » → leurs parquets locaux."""
+    """Parquets locaux des fichiers d'origine du corpus (codeparrot/github-code-clean) « lo-hi » : les fichiers 0 à 79
+    sont réunis dans les 10 parquets de Python-all/partial-train (pris tous dès que lo < 80), les fichiers 80 à 239
+    sont dans complet/python-NNNNN.parquet."""
     lo, hi = map(int, spec.split("-"))
-    paths = []
-    for k in range(lo, hi + 1):
-        found = glob.glob(os.path.join(ROOT, "dataset", "code", "brut", "complet", f"python-{k:05d}.parquet"))
-        found += glob.glob(os.path.join(ROOT, "dataset", "code", "brut", "Python-all", "partial-train", f"{k:04d}.parquet"))
-        paths += found[:1]
-    return paths
+    paths = sorted(glob.glob(os.path.join(ROOT, "dataset", "code", "brut", "Python-all", "partial-train", "[0-9][0-9][0-9][0-9].parquet"))) if lo < 80 else []
+    return paths + [p for k in range(max(lo, 80), hi + 1) if os.path.exists(p := os.path.join(ROOT, "dataset", "code", "brut", "complet", f"python-{k:05d}.parquet"))]
 
 
 if __name__ == "__main__":
@@ -247,9 +246,16 @@ if __name__ == "__main__":
         MACHINE + PROBE + f"\nprint('\\n' + json.dumps(probe({f['source']!r}, {f['name']!r}, {f['arity']}, {f['own']!r}, {f['seeds']!r}, {f['callers']!r}, {i})))\n"
         for i, f in enumerate(funcs)
     ]
-    chunks = [programs[i : i + 50] for i in range(0, len(programs), 50)]
-    with ThreadPoolExecutor(args.workers) as pool:
-        outs = [o for part in pool.map(lambda chunk: run_outputs(chunk, timeout=60, limit=80000), chunks) for o in part]
+    out = args.out or os.path.join(ROOT, "dataset", "bancs", "modules.jsonl") if args.form == "banc" else args.out or os.path.join(ROOT, "dataset", "code", "voir", "taches_modules.jsonl")
+    cache = os.path.join(ROOT, "out", "analyses", "modules_essais_" + hashlib.md5("".join(programs).encode()).hexdigest()[:12] + ".json")
+    if os.path.exists(cache):  # essais déjà faits dans le bac à sable pour exactement ces programmes
+        outs = json.load(open(cache))
+    else:
+        chunks = [programs[i : i + 50] for i in range(0, len(programs), 50)]
+        with ThreadPoolExecutor(args.workers) as pool:
+            outs = [o for part in pool.map(lambda chunk: run_outputs(chunk, timeout=60, limit=80000), chunks) for o in part]
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        json.dump(outs, open(cache, "w"))
     rows = []
     for f, o in zip(funcs, outs):
         try:
@@ -260,7 +266,11 @@ if __name__ == "__main__":
             continue
         shown = [got["mine"][0]] + [t for t in got["mine"][1:] if t[1] != got["mine"][0][1]][:1]
         text = prompt(f, shown)
-        if len(examples(text, f["name"])) != 2:
+        try:
+            readable = len(examples(text, f["name"])) == 2
+        except ValueError:  # une docstring du module n'est pas un doctest valide : le juge des exemples échouerait
+            readable = False
+        if not readable:
             continue  # exemples illisibles pour le juge des exemples (trainer/verifier.py)
         own = [[f"{f['name']}({a[1:-1]})", v] for a, v in got["mine"]]
         meta = {"repo": f.get("repo_name", ""), "path": f.get("path", ""), "license": f.get("license", ""), "file": f["file"], "row": f["row"], "documented": f["documented"]}
@@ -272,7 +282,6 @@ if __name__ == "__main__":
             rows.append({"task": "module", "name": f["name"], "head": f["signature"], "body": f["solution"], "prompt": text, "tests": own + got["joint"], "solution": f["solution"]} | meta)
         if args.count and len(rows) == args.count:
             break
-    out = args.out or os.path.join(ROOT, "dataset", "bancs", "modules.jsonl") if args.form == "banc" else args.out or os.path.join(ROOT, "dataset", "code", "voir", "taches_modules.jsonl")
     with open(out, "w", encoding="utf-8") as fh:
         for r in rows:
             fh.write(json.dumps(r, ensure_ascii=False) + "\n")

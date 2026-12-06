@@ -61,3 +61,8 @@ def test_probe_finds_own_and_integration_tests():
     got = space["probe"](f["source"], f["name"], f["arity"], f["own"], f["seeds"], f["callers"], 0)
     assert len(got["mine"]) >= 8 and len({v for _, v in got["mine"]}) >= 3
     assert got["joint"] and all(call.startswith("cheer(") for call, _ in got["joint"])
+
+
+def test_pick_reads_windows_line_endings():
+    f = pick(MODULE.replace("\n", "\r\n"))
+    assert f["name"] == "shout" and "\r" not in f["source"]
