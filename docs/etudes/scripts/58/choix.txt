@@ -1,0 +1,54 @@
+Étude 58 : choix écrits avant toute mesure, le 2026-12-07 02:25:54
+
+Ce qui est connu à cette heure (nuit du 6 au 7 décembre) : réparer les brouillons de l'expert par la lignée « corriger »
+fait moins bien que tirer davantage (étude 56, MBPP+ : « premier » 73 contre 81 à nombre égal de candidats) ; écrire
+avec un voisin sous les yeux ajoute des candidats justes mais rien d'établi dans ce que le système rend (étude 54) ;
+le TTT (étude 57) n'a pas encore été mesuré.
+
+Question : des experts qui ont évolué à part apportent-ils, comme auteurs de candidats aux côtés de l'expert, des
+réponses que l'expert ne trouve pas à nombre égal de candidats ? À la fiche 50, 8 lignées de l'expert code ont appris
+4 h chacune dans une niche (écrire, compléter, corriger, prédire) ; en réponse gloutonne aucune ne dépasse l'expert sur
+les bancs publics, et la fusion de leurs poids n'a pas été lancée (fiche 51). Ici on ne fond rien : chaque lignée écrit
+ses candidats, Python vérifie, on réunit. Aucun entraînement (coût déjà payé : 236 min de carte pour les 8 lignées).
+
+- Lignées, choisies sans regarder les bancs publics : les trois meilleures notes à la tâche « écrire » sur les
+  problèmes tenus à part de la fiche 50 : prédire 7 (21,6), corriger 2 (21,5), écrire 4 (20,3) ; expert : 17,1.
+  Poids : out/evolution/niches_s1_temoin7_1024.pth, …temoin2…, …temoin4….
+- Écriture (trainer/verifier.py --weights) : énoncé ordinaire, sans contexte ; réponse gloutonne et 10 tirages par
+  lignée (T 0,8, top-p 0,95, 256 tokens, graine 0), jugés comme à la fiche 52 (exemples de l'énoncé, tests cachés).
+- Bancs : MBPP+ (362) et HumanEval+ (164), configuration fixée ici, sans réglage. Puis le banc maison (600), si le
+  temps de carte le permet avant 6 h 30 : lecture hors bancs publics, sans verdict (les lignées ont appris sur des
+  fonctions d'auteur des fichiers 0 à 79, le banc maison vient des fichiers 80 à 239).
+- Mesures (58/lignees.py) : par lignée, glouton, « premier » et plafond à 11 candidats, face aux 11 premiers
+  candidats de l'expert ; union de 11 candidats de l'expert et de 11 d'une lignée (22) contre 21 candidats de
+  l'expert, pour comparer aux unions de l'étude 54 ; union complète : 11 candidats de l'expert puis 11 de chaque
+  lignée dans l'ordre ci-dessus (44) contre les 44 premiers candidats de l'expert (passe à 100 tirages) : « premier »
+  et plafond ; problèmes nouveaux (aucun candidat juste parmi les 101 de l'expert).
+- Verdicts, somme MBPP+ et HumanEval+, test du signe bilatéral sur les problèmes discordants, p < 0,05 :
+  « les lignées complètent l'expert » si le plafond de l'union à 44 bat celui de 44 candidats de l'expert ;
+  « le système gagne » si « premier » de l'union à 44 bat « premier » de 44 candidats de l'expert. Sinon négatif.
+- Ce qui n'est pas fait : ni juge coder ni vote sur les candidats des lignées ; une seule graine ; trois lignées sur huit.
+- Place dans la nuit : après les étapes de l'étude 57, avant le témoin au hasard à 50 tirages et la seconde centaine
+  de l'étude 54 (bancs publics d'abord, banc maison après le témoin au hasard).
+
+Note du 2026-12-07 06:27:21 : l'étude n'a pas été lancée dans la nuit du 6 au 7 décembre. Le code
+(trainer/verifier.py --weights, 58/lignees.py) n'était pas écrit quand la session s'est interrompue, et aucune étape
+n'a été mise dans la file. Rien n'a été mesuré. Connu depuis : étude 56 négative (la lignée corriger ne répare pas
+mieux que l'expert), étude 57 négative pour le système (le TTT aiguise sans étendre). Si l'étude est lancée, les
+règles ci-dessus restent celles de la mesure.
+
+Lancement, écrit le 2026-12-07 07:14:52, avant toute mesure : le 7 décembre au matin, l'utilisateur demande de
+lancer l'étude après la veille LocalAI. Changements de calendrier seulement : le banc maison n'est plus soumis à
+l'heure de 6 h 30, il suit les bancs publics (lecture sans verdict) ; aucune passe ne démarre après 15 h 45 (la carte
+sert à un autre projet après 17 h). Rien d'autre ne change aux règles ci-dessus.
+Précisions de mise en œuvre :
+- trainer/verifier.py --weights : les poids de la lignée remplacent ceux de l'expert ; sa réponse gloutonne est écrite
+  avec ses tirages, en bfloat16. Écart : sur les bancs publics, la réponse gloutonne de l'expert vient des fichiers de
+  la fiche 52 (écrite en float32).
+- Repères de l'expert : ses passes à 100 tirages (out/evals/verifier_<banc>_k100.jsonl) : 11, 21 et 44 premiers
+  candidats ; ses 101 candidats pour les problèmes nouveaux.
+- 58/lignees.py : mesures et verdicts ; 58/lancer.sh : attente de la carte (8 h 05 passées, moins de 1 500 Mo à deux
+  relevés espacés d'une minute), MLflow vérifié avant chaque passe ; ordre : MBPP+ puis HumanEval+ (prédire 7,
+  corriger 2, écrire 4), verdicts, puis le banc maison.
+- Essai à blanc de mécanique sur processeur : 2 problèmes par banc, une lignée par banc, sans MLflow, sorties hors du
+  dossier des résultats puis supprimées.

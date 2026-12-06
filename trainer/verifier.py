@@ -16,6 +16,9 @@ Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
                                                            réponse gloutonne y est écrite avec les tirages)
         python verifier.py mbpp --k 10 --batch 96 --retrieve 2 …   (les 2 fonctions de l'index les plus proches de
                                                            l'énoncé sont écrites avant lui ; réponse gloutonne réécrite)
+        python verifier.py mbpp --k 10 --batch 96 --weights ../out/evolution/niches_s1_temoin7_1024.pth …
+                                                          (une lignée de la fiche 50 écrit à la place de l'expert,
+                                                           réponse gloutonne comprise)
 """
 
 import argparse
@@ -161,15 +164,16 @@ if __name__ == "__main__":
     parser.add_argument("--spread", action="store_true", help="--retrieve : chaque candidat reçoit d'autres voisins (le glouton les premiers, puis les suivants, en boucle)")
     parser.add_argument("--query", default="enonce", choices=["enonce", "nom3", "brouillon", "reference"], help="--retrieve : requête = nom + énoncé ; nom3 : les mots du nom comptent trois fois ; brouillon : + la réponse gloutonne ordinaire, écrite d'abord ; reference : la solution cachée (banc maison, plafond d'une meilleure requête, les quasi-copies ne sont pas montrées)")
     parser.add_argument("--index_size", type=int, default=0, help="--retrieve : ne garder que ce nombre de fonctions de l'index, tirées au hasard (graine 0) ; 0 : toutes")
+    parser.add_argument("--weights", default="", help="poids chargés à la place de l'expert (une lignée de la fiche 50) ; leur réponse gloutonne est écrite ici, avec les tirages")
     parser.add_argument("--seed", type=int, default=0, help="--batch : graine des tirages (une autre graine donne d'autres tirages des mêmes énoncés)")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
-    if (args.bench == "corpus" or args.retrieve) and not args.batch:
-        parser.error("corpus, --retrieve : --batch obligatoire")
+    if (args.bench == "corpus" or args.retrieve or args.weights) and not args.batch:
+        parser.error("corpus, --retrieve, --weights : --batch obligatoire")
     if args.query == "reference" and args.bench != "corpus":
         parser.error("--query reference : banc maison seulement")
     start = time.time()
-    model, tok = load_expert(args.device)
+    model, tok = load_expert(args.device, args.weights) if args.weights else load_expert(args.device)
     if (
         args.bench == "humaneval"
     ):  # réponses gloutonnes déjà écrites par le même expert, sur la même carte
@@ -221,6 +225,9 @@ if __name__ == "__main__":
                     }
                 )
     probs = probs[: args.limit] if args.limit else probs
+    if args.weights:  # les réponses gloutonnes déjà écrites sont celles de l'expert : celles de ces poids sont écrites ici
+        for p in probs:
+            p["greedy"] = None
     drafted, drafting = 0, 0.0  # --query brouillon : brouillons écrits ici, et leurs minutes de carte
     if args.retrieve:  # l'énoncé est précédé des fonctions de l'index les plus proches ; la réponse gloutonne est réécrite
         from corpus.recherche import Index
