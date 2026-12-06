@@ -12,6 +12,8 @@ problème. Chaque programme distinct n'est exécuté qu'une fois.
 
 Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
         python verifier.py mbpp --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 6 --passing_only --name verifier_mbpp_k100
+        python verifier.py corpus --k 100 --batch 96 …   (banc maison de corpus/banc_corpus.py ; --batch obligatoire : la
+                                                           réponse gloutonne y est écrite avec les tirages)
 """
 
 import argparse
@@ -132,7 +134,7 @@ if __name__ == "__main__":
     from trainer.reecriture import load_expert, load_jsonl, practice
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("bench", choices=["humaneval", "mbpp"])
+    parser.add_argument("bench", choices=["humaneval", "mbpp", "corpus"])
     parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
@@ -146,6 +148,8 @@ if __name__ == "__main__":
     parser.add_argument("--name", default="", help="nom du fichier de sortie (out/evals/<nom>.jsonl) et du run MLflow ; vide : verifier_<banc>, sans suivi")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
+    if args.bench == "corpus" and not args.batch:
+        parser.error("corpus : --batch obligatoire")
     start = time.time()
     model, tok = load_expert(args.device)
     if (
@@ -175,6 +179,11 @@ if __name__ == "__main__":
                 "greedy": greedy[r["task_id"]],
             }
             for r in rows
+        ]
+    elif args.bench == "corpus":  # banc maison (corpus/banc_corpus.py) : réponse gloutonne écrite ici, avec les tirages
+        probs = [
+            {"id": r["task_id"], "prompt": r["prompt"].rstrip(), "head": "", "entry": r["entry_point"], "test": r["test"], "greedy": None}
+            for r in map(json.loads, open(os.path.join(ROOT, "dataset", "bancs", "corpus.jsonl"), encoding="utf-8"))
         ]
     else:
         probs = []
@@ -206,6 +215,9 @@ if __name__ == "__main__":
     if args.batch:
         from trainer.evolution import write
 
+        missing = [p for p in probs if p["greedy"] is None]
+        for p, text in zip(missing, write(model, tok, [p["prompt"] for p in missing], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
+            p["greedy"] = text
         torch.manual_seed(0)
         prompts = [p["prompt"] for p in probs for _ in range(args.k)]
         drawn = write(model, tok, prompts, args.max_new, args.device, args.batch, getattr(torch, args.dtype), 0.8)
