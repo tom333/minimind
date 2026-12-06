@@ -14,7 +14,8 @@ Tests cachés, calculés par le code d'origine dans le bac à sable (aucun modè
 Retenus : modules qui n'importent que la bibliothèque standard, numpy ou pandas (ce que le bac à sable connaît) et
 se chargent dans le bac à sable ; 3 fonctions au moins, 5 500 caractères au plus sans la fonction ; une fonction par
 module, de 1 à 3 paramètres positionnels, 2 à 25 lignes de corps indentées de 4 espaces, qui rend une valeur, sans
-fichiers ni introspection ; 8 tests propres au moins, de 3 valeurs distinctes au moins, un test d'intégration au moins.
+fichiers ni introspection ; 8 tests propres au moins, de 3 valeurs distinctes au moins, un test d'intégration au moins ; énoncé de 1 792 tokens au plus (l'expert
+code a appris sur 2 048 tokens, dont 256 restent pour écrire).
 
 Usage : python -m corpus.modules banc [--files 80-239] [--count 600]  → dataset/bancs/modules.jsonl (format des bancs,
             pour trainer/verifier.py modules)
@@ -228,8 +229,12 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=600, help="problèmes gardés ; 0 : tous")
     parser.add_argument("--processes", type=int, default=3, help="lecture des fichiers en parallèle")
     parser.add_argument("--workers", type=int, default=2, help="conteneurs du bac à sable lancés à la fois")
+    parser.add_argument("--max_tokens", type=int, default=1792, help="longueur maximale de l'énoncé en tokens de l'expert code : il a appris sur 2 048 tokens, dont 256 restent pour écrire")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(os.path.join(ROOT, "dataset", "code", "tokenizer_fr65_16k_code"))
     paths = files(args.files)
     jobs = [(p, ["code", "repo_name", "path"] + (["license"] if "complet" in p else [])) for p in paths]
     with Pool(args.processes) as pool:
@@ -270,8 +275,8 @@ if __name__ == "__main__":
             readable = len(examples(text, f["name"])) == 2
         except ValueError:  # une docstring du module n'est pas un doctest valide : le juge des exemples échouerait
             readable = False
-        if not readable:
-            continue  # exemples illisibles pour le juge des exemples (trainer/verifier.py)
+        if not readable or len(tok(text).input_ids) > args.max_tokens:
+            continue  # exemples illisibles pour le juge des exemples (trainer/verifier.py), ou énoncé trop long
         own = [[f"{f['name']}({a[1:-1]})", v] for a, v in got["mine"]]
         meta = {"repo": f.get("repo_name", ""), "path": f.get("path", ""), "license": f.get("license", ""), "file": f["file"], "row": f["row"], "documented": f["documented"]}
         if args.form == "banc":
