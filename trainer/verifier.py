@@ -5,7 +5,13 @@ la docstring ou « f(x) ==> y » pour HumanEval+, l'assert d'exemple pour MBPP+)
 passe ; la réponse gloutonne s'il n'y a pas d'exemple ou si aucun candidat ne les passe. Les tests cachés ne servent
 qu'à noter : le choix du système, et chaque candidat (plafond : au moins un candidat juste).
 
+Avec --batch, les tirages sont écrits par lots (trainer/evolution.py:write : cache écrit sur place, une écriture finie
+quitte le lot, arrêt aussi quand une ligne se répète quatre fois), et --passing_only ne note aux tests cachés que les
+candidats qui passent les exemples de l'énoncé (tous, pour un problème sans exemple) : de quoi tirer 100 candidats par
+problème. Chaque programme distinct n'est exécuté qu'une fois.
+
 Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
+        python verifier.py mbpp --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 6 --passing_only --name verifier_mbpp_k100
 """
 
 import argparse
@@ -17,6 +23,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -110,13 +117,15 @@ def sample_ids(model, tok, ids, k, max_new, device, temperature=0.8, top_p=0.95,
     return [tok.decode(o) for o in out]
 
 
-def run_chunks(programs, timeout, size=200):
-    """Programmes exécutés dans le bac à sable par paquets (les tests de HumanEval+ peuvent être gros)."""
-    return [
-        ok
-        for i in range(0, len(programs), size)
-        for ok in run_programs(programs[i : i + size], timeout)
-    ]
+def run_chunks(programs, timeout, size=200, workers=1):
+    """Programmes exécutés dans le bac à sable par paquets (les tests de HumanEval+ peuvent être gros), `workers`
+    conteneurs à la fois ; chaque programme distinct n'est exécuté qu'une fois."""
+    unique = list(dict.fromkeys(programs))
+    chunks = [unique[i : i + size] for i in range(0, len(unique), size)]
+    with ThreadPoolExecutor(workers) as pool:
+        parts = pool.map(lambda chunk: run_programs(chunk, timeout), chunks)
+        results = dict(zip(unique, (ok for part in parts for ok in part)))
+    return [results[p] for p in programs]
 
 
 if __name__ == "__main__":
@@ -129,6 +138,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--limit", type=int, default=0, help="nombre de problèmes (0 = tous)"
     )
+    parser.add_argument("--batch", type=int, default=0, help="tirages écrits par lots de cette taille (0 : un lot de k tirages par problème, comme à la fiche 45)")
+    parser.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"], help="précision de l'écriture par lots sur la carte")
+    parser.add_argument("--max_new", type=int, default=384, help="tokens écrits au plus par tirage")
+    parser.add_argument("--workers", type=int, default=1, help="conteneurs du bac à sable lancés à la fois")
+    parser.add_argument("--passing_only", action="store_true", help="tests cachés pour les seuls candidats qui passent les exemples de l'énoncé (tous, sans exemple)")
+    parser.add_argument("--name", default="", help="nom du fichier de sortie (out/evals/<nom>.jsonl) et du run MLflow ; vide : verifier_<banc>, sans suivi")
+    parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
     start = time.time()
     model, tok = load_expert(args.device)
@@ -178,13 +194,34 @@ if __name__ == "__main__":
                     }
                 )
     probs = probs[: args.limit] if args.limit else probs
+    name = args.name or f"verifier_{args.bench}"
+    out_path = os.path.join(ROOT, "out", "evals", f"{name}.jsonl")
+    mlflow = None
+    if args.name:  # pas d'artefact : chemin du fichier en tag
+        from trainer.evolution import track, tracker
+        from trainer.provenance import git_commit
+
+        tags = {"git_commit": git_commit(), "fichiers": os.path.relpath(out_path, ROOT)}
+        mlflow = tracker(args.mlflow_experiment, name, vars(args), tags)
+    if args.batch:
+        from trainer.evolution import write
+
+        torch.manual_seed(0)
+        prompts = [p["prompt"] for p in probs for _ in range(args.k)]
+        drawn = write(model, tok, prompts, args.max_new, args.device, args.batch, getattr(torch, args.dtype), 0.8)
     for n, p in enumerate(probs):
-        torch.manual_seed(n)
-        p["candidates"] = [p["greedy"]] + sample(
-            model, tok, p["prompt"], args.k, 384, args.device
-        )
+        if args.batch:
+            p["candidates"] = [p["greedy"]] + drawn[n * args.k : (n + 1) * args.k]
+        else:
+            torch.manual_seed(n)
+            p["candidates"] = [p["greedy"]] + sample(
+                model, tok, p["prompt"], args.k, args.max_new, args.device
+            )
         entry = p["entry"] or re.findall(r"^def (\w+)\(", p["prompt"], re.M)[-1]
         p["checks"] = examples(p["prompt"], entry)
+    del model  # la carte est rendue avant les exécutions
+    if args.device.startswith("cuda"):
+        torch.cuda.empty_cache()
     print(f"tirages faits en {(time.time() - start) / 60:.0f} min", flush=True)
     # 1. vérification par les exemples de l'énoncé
     jobs = [
@@ -205,13 +242,19 @@ if __name__ == "__main__":
             for i, j in jobs
         ],
         5,
+        workers=args.workers,
     )
     for p in probs:
         p["examples_ok"] = [False] * len(p["candidates"])
     for (i, j), good in zip(jobs, ok):
         probs[i]["examples_ok"][j] = good
     # 2. notes par les tests cachés, pour chaque candidat
-    jobs = [(i, j) for i, p in enumerate(probs) for j in range(len(p["candidates"]))]
+    jobs = [
+        (i, j)
+        for i, p in enumerate(probs)
+        for j in range(len(p["candidates"]))
+        if not (args.passing_only and p["checks"]) or p["examples_ok"][j]
+    ]
     ok = run_chunks(
         [
             probs[i]["head"]
@@ -222,6 +265,7 @@ if __name__ == "__main__":
             for i, j in jobs
         ],
         20,
+        workers=args.workers,
     )
     for p in probs:
         p["passed"] = [False] * len(p["candidates"])
@@ -243,11 +287,12 @@ if __name__ == "__main__":
         f"exemples passés mais tests cachés ratés {false_pos} ; en {(time.time() - start) / 60:.0f} min",
         flush=True,
     )
-    with open(
-        os.path.join(ROOT, "out", "evals", f"verifier_{args.bench}.jsonl"),
-        "w",
-        encoding="utf-8",
-    ) as f:
+    if mlflow:
+        measures = {"problems": n, "greedy": greedy_ok, "system": system_ok, "ceiling": ceiling, "false_positives": false_pos}
+        measures |= {"with_examples": sum(bool(p["checks"]) for p in probs), "minutes": (time.time() - start) / 60}
+        track(mlflow, "log_metrics", measures)
+        track(mlflow, "end_run")
+    with open(out_path, "w", encoding="utf-8") as f:
         for p in probs:
             f.write(
                 json.dumps(
