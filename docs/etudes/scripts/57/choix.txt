@@ -1,0 +1,109 @@
+Étude 57 : choix écrits avant toute mesure, le 2026-12-07 00:28:28
+
+Ce qui est connu à cette heure (fiche 54, nuit du 6 au 7 décembre) : lire un voisin en contexte aide sur le banc maison
+(« premier » à 11 candidats 73 -> 95) mais ni une meilleure requête (même la solution cachée), ni un index plus grand
+n'y ajoutent ; quand le voisin est très proche (0,7 à 0,9), l'expert n'en tire une réponse juste qu'une fois sur
+quatre ; sur les bancs publics, rien d'établi à 100 candidats.
+
+Question : l'expert profite-t-il mieux de ses voisins en les apprenant qu'en les lisant ? Méthode nommée : TTT-NN
+(Hardt et Sun 2024, arXiv 2305.18466) : pour chaque entrée de test, quelques pas de gradient sur ses plus proches
+voisins, puis retour aux poids d'origine. Dans l'article : 20 voisins, un pas par voisin, le plus proche d'abord,
+optimiseur et taux par défaut du modèle (Adam, 2e-5 pour GPT-2), index de 210 millions de suites (la Pile), mesure en
+bits par octet ; la tâche de code (pile_github) y gagne le plus, et « un index de qualité et de taille suffisantes est
+nécessaire ».
+
+Ce qui est fait ici (docs/etudes/scripts/57/ttt.py), banc maison seulement :
+- Voisins : BM25 (corpus/recherche.py), requête = nom + énoncé, fonction de même nom exclue ; les 20 premières
+  fonctions de 150 tokens au plus parmi les 60 mieux classées ; une quasi-copie de la solution de référence
+  (ressemblance ≥ 0,9) n'est jamais apprise. Index : les 29 909 fonctions de la fiche 48, et l'index « tout »
+  (553 326 fonctions des mêmes fichiers 0 à 79, étude 54).
+- Apprentissage : un pas par voisin, le plus proche d'abord, loss sur tous les tokens de la fonction, AdamW neuf à
+  chaque problème (l'optimiseur des lignées de la fiche 50), calcul en bfloat16 ; poids d'origine remis après chaque
+  réponse. Aucun modèle n'est gardé.
+- Témoin : 20 fonctions prises au hasard dans l'index de 29 909 (graine : rang du problème), mêmes filtres.
+- Découpage : problèmes 0 à 59 pour régler, 60 à 299 pour mesurer (240 problèmes). Les 300 autres ne servent pas.
+- Réglage (ttt.py regler) : taux d'apprentissage parmi 1e-5, 3e-5, 1e-4, sur les problèmes 0 à 59 avec l'index de
+  29 909 : celui qui donne la plus basse loss moyenne de la solution de référence sachant l'énoncé après TTT.
+- Mesure 1 (ttt.py mesurer), problèmes 60 à 299 : loss moyenne par token de la solution de référence sachant l'énoncé,
+  sans TTT, après TTT sur les voisins (index de 29 909, index « tout ») et après TTT sur le hasard. Plus bas = mieux.
+- Passage à l'écriture, seulement si, problème par problème, la loss après TTT sur les voisins du meilleur des deux
+  index est plus basse qu'après TTT sur le hasard (test du signe bilatéral, p < 0,05) et si sa moyenne est plus basse
+  que sans TTT. Sinon : négatif, rien n'est écrit.
+- Mesure 2 (ttt.py ecrire puis bilan), mêmes 240 problèmes, index retenu : après TTT, réponse gloutonne et 10 tirages
+  (T 0,8, top-p 0,95, 256 tokens), jugés comme à la fiche 52 (exemples de l'énoncé, règle « premier », tests cachés).
+  Repères sur les mêmes problèmes : 11 candidats ordinaires (fiche 53) et 11 candidats écrits avec contexte (spread1,
+  étude 54). Coût : secondes de carte par problème.
+- Verdicts, test du signe bilatéral sur « premier » à 11 candidats, p < 0,05 : « TTT aide » s'il bat les candidats
+  ordinaires ; « TTT fait mieux que le contexte » s'il bat spread1. Glouton et plafond rapportés.
+
+Écarts avec l'article : index 400 à 7 000 fois plus petit ; recherche par mots et non par vecteurs appris ; voisins
+limités à 150 tokens ; mesure finale par exécution (réussite aux tests) et non en bits par octet ; un taux choisi parmi
+trois sur 60 problèmes au lieu du taux par défaut ; un expert déjà entraîné sur du code.
+Rien n'est mesuré sur les bancs publics dans cette étude.
+
+Correction de la grille, écrite le 2026-12-07 00:29:23, avant toute mesure. Un essai à blanc de mécanique (processeur,
+2 problèmes, 2 voisins au lieu de 20) a rendu une loss de 0,957 sans TTT, 0,962 à 1e-5, 0,996 à 3e-5 et 1,42 à 1e-4 :
+1e-4 abîme le modèle dès deux pas. La grille devient 3e-6, 1e-5, 3e-5 (l'étalonnage de la fiche 50 donnait 5e-6 à
+1e-5 pour cet expert ; l'article prend 2e-5 pour GPT-2). Rien d'autre ne change.
+
+Place dans la nuit, écrit le 2026-12-07 00:33:34, avant toute mesure : l'essai passe après l'étude 56 et avant le témoin
+au hasard à 50 tirages et la seconde centaine de tirages ordinaires de l'étude 54 ; essais à blanc de mécanique faits
+sur processeur (2 problèmes, 2 voisins : réglage, mesure, écriture, bilan), fichiers d'essai supprimés.
+
+Ajouts écrits le 2026-12-07 02:03:06, avant toute mesure de l'étude 57 (le réglage n'a pas commencé : la file en
+est à l'étude 56).
+
+Ce qui est connu de plus à cette heure : le passage à 100 tirages du banc maison (étude 54). Avec contexte, le plafond
+monte (198 problèmes contre 182 à 101 candidats) mais la réponse rendue ne suit pas (« premier » 131 contre 123,
+p = 0,45 ; juge coder 134 contre 132). Les mêmes voisins tirés deux fois donnent « premier » à 11 candidats 95 puis 87
+sur le banc maison, 73 puis 88 sur MBPP+ : une mesure à 11 candidats est bruitée.
+
+1. Mesure 2 : 50 tirages au lieu de 10 après TTT. Raison : après l'apprentissage, les tirages d'un problème partent en
+   un seul lot, 50 coûtent à peu près le temps de carte de 10. Les verdicts ne changent pas : ils se lisent sur les 11
+   premiers candidats (réponse gloutonne et 10 premiers tirages). Lectures ajoutées, rapportées sans verdict :
+   « premier » et plafond à 26 et 51 candidats, face aux candidats ordinaires et aux candidats écrits avec contexte du
+   passage à 100 tirages (verifier_corpus_spread1_k100.jsonl, dont les 11 premiers servent aussi de second repère).
+2. Lecture à coût égal, rapportée sans verdict (le critère du projet est la capacité par heure de carte) : TTT et ses
+   51 candidats face au nombre de candidats ordinaires que paie le même temps de carte, soit les secondes de carte par
+   problème mesurées à l'écriture (TTT + écriture) divisées par le coût d'une réponse ordinaire (0,061 s sur le banc
+   maison, fiche 53), au plus 101 (les candidats disponibles) : « premier », test du signe.
+3. Mesure publique, conditionnelle : seulement si le verdict « TTT aide » est vrai sur le banc maison. MBPP+ (362) et
+   HumanEval+ (164), mêmes réglages (taux et index retenus sur le banc maison, 20 voisins de 150 tokens au plus,
+   requête = nom + énoncé comme à l'étude 54, quasi-copies de la solution de référence jamais apprises), réponse
+   gloutonne et 50 tirages, jugés comme à la fiche 52. Verdict « TTT aide sur les bancs publics » : « premier » à 11
+   candidats contre les 11 premiers candidats ordinaires (verifier_<banc>_k100.jsonl), somme des deux bancs, test du
+   signe bilatéral, p < 0,05. Rapportés sans verdict : réponse gloutonne (aucun tirage, donc aucun bruit de tirage),
+   26 et 51 candidats, coût égal (0,063 s par réponse ordinaire sur MBPP+, 0,070 s sur HumanEval+, étude 54). Une
+   seule mesure, aucun réglage sur ces bancs. Verdict du banc maison faux : rien n'est mesuré sur les bancs publics.
+   Place dans la nuit : après le bilan du banc maison, avant le témoin au hasard à 50 tirages de l'étude 54 ; les deux
+   bancs en une seule étape (tout ou rien avant 6 h 30).
+
+Ajouts écrits le 2026-12-07 02:14:52, avant toute mesure de l'étude 57 (la file en est à l'étude 56, HumanEval+).
+
+Raison : le banc maison est, par construction, un banc à faible couverture : 44 problèmes sur 600 ont dans l'index un
+voisin qui ressemble à la solution à 0,5 ou plus, et un index 18 fois plus grand n'y change rien (étude 54). L'article
+tire son gain de voisins très proches (index de 210 millions de suites). Un résultat nul en moyenne sur le banc maison
+ne dirait donc pas si TTT sert quand un voisin proche existe, ni à quel taux : le réglage sur 60 problèmes, presque
+tous sans voisin proche, peut retenir un taux trop bas pour ce cas.
+
+4. Mesure 1 élargie (ttt.py mesurer), rapportée sans verdict : les voisins de l'index de 29 909 sont aussi appris aux
+   deux taux non retenus de la grille ; pour chaque problème, la ressemblance à la solution de référence du plus
+   proche des voisins appris est notée (difflib, espaces réduits, comme à l'étude 54). Tableau : loss de la référence
+   par tranche de ressemblance (< 0,3 ; 0,3 à 0,5 ; 0,5 et plus), sans TTT, à chaque taux, et pour le hasard. La porte
+   de l'écriture (point « Passage à l'écriture ») ne change pas : taux retenu au réglage, tous problèmes.
+5. Déclencheur de couverture pour MBPP+ : si, pour un taux de la grille, sur les problèmes de mesure dont un voisin
+   appris ressemble à la référence à 0,5 ou plus (8 problèmes au moins), la loss moyenne de la référence baisse d'au
+   moins 10 % face à « sans TTT » et baisse pour les trois quarts de ces problèmes au moins, alors MBPP+ est mesuré
+   (point 3 : glouton et 50 tirages, mêmes verdict et lectures, MBPP+ seul), au taux qui donne la plus forte baisse
+   moyenne sur ces problèmes et avec l'index de 29 909, même si le verdict « TTT aide » du banc maison est faux ou si
+   l'écriture n'a pas eu lieu. Si le verdict du banc maison est vrai, le point 3 s'applique tel quel (taux et index
+   retenus, les deux bancs). MBPP+ est le banc où l'index couvre le mieux (fiche 52 : l'index seul y résout 57 à 59
+   problèmes sur 362). Ni l'un ni l'autre : rien n'est mesuré sur les bancs publics.
+
+Précision écrite le 2026-12-07 02:16:21, avant toute mesure de l'étude 57 : dans la file, MBPP+ et HumanEval+ sont deux
+étapes (60 et 40 min estimées) au lieu d'une ; si la seconde ne tient pas avant 6 h 30, le verdict public se lit sur
+MBPP+ seul, et c'est dit. Durée estimée de la mesure 1 élargie : 50 min.
+
+Essais à blanc de mécanique, notés le 2026-12-07 02:25:54 (avant toute mesure sur la carte) : processeur, 2 problèmes
+(rangs 0-1 pour le réglage, 60-61 pour la mesure et l'écriture, les 2 premiers de MBPP+ et de HumanEval+), 2 voisins au
+lieu de 20, 10 tirages ; sorties dans un dossier à part, puis supprimées. Ils ont servi à vérifier le code, pas à choisir.
