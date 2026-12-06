@@ -34,3 +34,15 @@ Garde : MBPP+ et HumanEval+ réunis, « premier » à 11 candidats, le meilleur 
 Lectures sans verdict : note finale de fusion.py sur les 1024 problèmes tenus à part (meilleur, chaque lignée seule,
 moyenne des acquis, ancêtre) ; réponse gloutonne et plafond à 11 ; lignées predire7 et ecrire4 de l'étude 58 ; génome
 du meilleur (poids donnés à chaque acquis).
+
+Ajout du 07 décembre 2026 à 09:38:53, avant toute mesure DS-1000 (fusion en cours depuis 9 h 27, aucune mesure de l'étude lue) :
+DS-1000 (version simplifiée xlangai/DS-1000, téléchargée ce matin avec l'accord de l'utilisateur) devient le repère
+« analyse data, vrais cas » : questions réelles de StackOverflow. Gardés : pandas et numpy, et parmi eux les 439
+problèmes dont la solution de référence passe dans notre bac à sable (ds1000_valides.json ; pandas 3.1 et numpy 2.5
+au lieu de pandas 1.5.3 et numpy 1.26.4 : 47 références pandas et 25 numpy échouent). Protocole (ds1000.py) : invite
+officielle, réponse gloutonne et 10 tirages (T 0,8, top-p 0,95, 256 tokens, bfloat16), arrêt à « </code> », test
+officiel (test_execution, test_string). Écrivent, après la fin de lancer.sh et avant 15 h 45 (lancer_ds1000.sh) :
+l'expert, le meilleur génome de la fusion (seulement si la série a sa note finale), la lignée corriger2.
+Lecture sans verdict : glouton juste, plafond à 11, part des tirages justes, par bibliothèque. Essai à blanc sur
+processeur (3 problèmes, expert) : 0 juste ; l'expert y recopie des imports et le cadre de l'énoncé, attendu proche
+de zéro à cette taille.
