@@ -1,0 +1,207 @@
+Étude 54 : choix écrits avant toute mesure de B, le 2026-12-06 18:59:56
+
+Méthode B (fixée) : pour chaque problème, requête BM25 = nom de la fonction + énoncé (corpus/recherche.py) sur
+l'index de l'étude 48 (dataset/code/voir/fonctions.jsonl, 29 909 fonctions exécutées) ; la fonction de même nom
+est exclue ; parmi les 20 premières, les 2 mieux classées de 150 tokens au plus sont écrites avant l'énoncé, la
+mieux classée en dernier, deux lignes vides entre chaque. L'expert réécrit sa réponse gloutonne et tire 10
+candidats (T 0,8, top-p 0,95, 256 tokens) ; les exemples de l'énoncé jugent ; règle « premier » (premier
+candidat qui passe les exemples, sinon le glouton).
+Commande : trainer/verifier.py <banc> --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4
+           --passing_only --retrieve 2 --name verifier_<banc>_rag2   (mbpp puis humaneval)
+
+Référence sans contexte : la réponse gloutonne et les 10 premiers tirages des passes à 100 tirages de l'étude 52
+(out/evals/verifier_<banc>_k100.jsonl).
+
+Mesures, toutes rapportées, pour MBPP+, HumanEval+ et leur somme :
+1. glouton avec contexte contre sans ;
+2. système « premier » à 11 candidats (glouton + 10 tirages) : B contre ordinaire ;
+3. plafond à 11 candidats (au moins un candidat juste) : B contre ordinaire ;
+4. union B 11 + ordinaire 11 (22 candidats) contre ordinaire 21 (glouton + 20 tirages) : plafond, et « premier »
+   avec l'ordinaire d'abord ;
+5. problèmes nouveaux : un candidat juste avec B, aucun parmi les 101 candidats ordinaires ;
+6. coût carte : secondes par réponse écrite, B contre ordinaire (étude 52 : (19 + 38) min pour 52 600 tirages) ;
+7. contrôle de fuite : problèmes dont le contexte contient une fonction proche de la solution de référence
+   (difflib, rapport ≥ 0,9) ; mesures 2 à 5 redonnées sans eux.
+
+Verdict fixé d'avance (somme des deux bancs, problèmes à fuite exclus, test du signe bilatéral sur les problèmes
+discordants) :
+- B aide l'expert si « premier » B > « premier » ordinaire à 11 candidats avec p < 0,05 (mesure 2) ;
+- B complète les tirages si le plafond de l'union à 22 > plafond ordinaire à 21 avec p < 0,05 (mesure 4) ;
+- sinon négatif. Le coût carte est rapporté dans tous les cas.
+
+Nuit du 6 au 7 décembre : suite écrite le 2026-12-06 19:57:05, avant toute mesure de B
+
+La configuration ci-dessus (rag2) est mesurée sur MBPP+ et HumanEval+ comme prévu. S'y ajoutent, toutes rapportées :
+- banc maison (600 problèmes, dataset/bancs/corpus.jsonl), mêmes mesures 1 à 7 contre les 10 premiers des 100
+  tirages de l'étude 53, pour trois variantes : rag2 (la configuration ci-dessus) ; rag1 (une seule fonction, la
+  mieux classée) ; spread1 (une fonction par candidat, différente d'un candidat à l'autre : le glouton reçoit la mieux
+  classée, le tirage d le (d+1)e voisin, en boucle sur les voisins de 150 tokens au plus parmi les 20 premiers).
+  La solution de référence est l'énoncé + canonical_solution du banc maison ; un problème est « à fuite » si l'un
+  quelconque de ses contextes contient une quasi-copie (≥ 0,9).
+- Choix de la variante sur le banc maison seulement (choisir_variante.py) : le plus grand écart gagnés − perdus de
+  l'union à 22 contre 21 candidats ordinaires (plafond, hors fuite), puis le plus de « premier B 11 » hors fuite, puis
+  le moins de secondes par réponse. Si ce n'est pas rag2, la variante retenue est mesurée sur MBPP+ et HumanEval+
+  (variante_publique.sh), mêmes mesures et même règle de verdict que rag2.
+- rag2 avec l'index de 78 192 fonctions vérifiées de la fiche 52 (au lieu de 29 909), sur MBPP+ et HumanEval+ :
+  mêmes mesures, même règle de verdict ; c'est une configuration de plus, rapportée à côté, pas un choix.
+
+Resserrement, écrit le 2026-12-06 20:04:30, avant toute mesure : sur consigne de ne garder que les essais
+à fort enjeu, les variantes rag1 (une seule fonction) et rag2 avec l'index de 78 192 fonctions sont retirées de la
+nuit : elles ne seront pas mesurées. Le choix sur le banc maison se fait entre rag2 et spread1, même règle.
+
+Passage à l'échelle, écrit le 2026-12-06 20:51:52, APRÈS la mesure de rag2 à 10 tirages sur MBPP+ et HumanEval+
+(union à 22 contre 21 ordinaires : plafond 117 contre 101 sur MBPP+, 19 contre 20 sur HumanEval+ ; « B complète les
+tirages » : oui ; « B aide l'expert » : non) et AVANT toute mesure à 100 tirages et toute mesure du banc maison.
+
+Question : l'effet tient-il au point de fonctionnement de la fiche 52 (100 candidats par problème) ?
+- La variante retenue sur le banc maison (rag2 ou spread1, règle ci-dessus) écrit 100 tirages par problème sur MBPP+
+  puis HumanEval+ (grand_public.sh), mêmes réglages.
+- Une seconde centaine de tirages ordinaires (graine 1, verifier_<banc>_k100_s1) donne la référence à 200 candidats.
+- Mesures (comparer_grand.py), pour N = 11, 26, 51 et 101 : N candidats ordinaires + N candidats avec contexte contre
+  2N − 1 candidats ordinaires (pour N = 101 : les 101 de la graine 0 puis les 100 tirages de la graine 1) : plafond,
+  règle « premier » (ordinaires d'abord), problèmes nouveaux, B seul contre ordinaire seul, secondes par réponse ;
+  tout redonné hors fuite (une quasi-copie de la référence dans l'un des contextes du problème).
+- Verdict, somme des deux bancs, hors fuite, test du signe bilatéral, à N = 51 (102 candidats contre 101) :
+  « B complète à 100 candidats » si le plafond de l'union bat celui d'autant d'ordinaires avec p < 0,05 ; « le système
+  gagne à 100 candidats » si « premier » de l'union bat « premier » d'autant d'ordinaires avec p < 0,05.
+  Les autres N sont rapportés, sans verdict.
+
+Système complet, écrit le 2026-12-06 20:53:46, avant toute mesure à 100 tirages :
+- systeme_union.py : candidats ordinaires et candidats avec contexte réunis, puis un juge qui ne voit pas les tests
+  cachés : « premier » (ordinaires d'abord) et « coder » (règle retenue sur le banc maison à l'étude 55 : le candidat
+  qui passe les exemples et que l'expert juge le plus probable sachant l'énoncé seul, sans contexte pour tous).
+  Configurations : 101 ordinaires ; 51 + 51 ; 201 ordinaires (graines 0 et 1) ; 101 + 101.
+- Verdict, somme MBPP+ et HumanEval+, test du signe bilatéral : « le système gagne avec le juge coder, à 100
+  candidats » si coder(51 + 51) bat coder(101 ordinaires) avec p < 0,05. À 200 candidats : rapporté, sans verdict.
+  Le vote par comportement (fiches 52 et 53) sur l'union n'est pas mesuré cette nuit.
+
+Témoin au hasard, écrit le 2026-12-06 20:57:47, après rag2 à 10 tirages sur les bancs publics, avant sa propre mesure :
+- Sur 250 candidats justes de rag2 (MBPP+), 9 seulement ressemblent à une fonction du contexte (≥ 0,8) : le gain de
+  l'union peut venir de la diversité des invites plutôt que de la recherche. Témoin : même essai, mêmes réglages, les
+  2 fonctions sont prises parmi 20 fonctions de l'index tirées au hasard (graine : rang du problème), même limite de
+  150 tokens (verifier.py --retrieve 2 --random_context, runs verifier_<banc>_hasard2), MBPP+ et HumanEval+.
+- Mesures (temoin_hasard.py) : plafond et « premier » de l'union à 22 avec le hasard, avec la recherche, et 21
+  ordinaires ; problèmes nouveaux de chacun.
+- Verdict, somme des deux bancs, test du signe bilatéral : « le hasard complète aussi » si le plafond de l'union avec
+  le hasard bat 21 ordinaires avec p < 0,05 ; « la recherche fait mieux que le hasard » si le plafond de l'union avec
+  la recherche bat celui de l'union avec le hasard avec p < 0,05.
+
+Banc maison, suite écrite le 2026-12-06 21:11:56, après les mesures à 10 tirages du banc maison (rag2 : glouton 50 contre 35,
+« premier » 88 contre 73, union 135 contre 119 ; spread1 : « premier » 95 contre 73, plafond 119 contre 95, union 138
+contre 119 ; variante retenue par la règle : spread1) et avant les mesures suivantes :
+- témoin au hasard sur le banc maison (verifier_corpus_hasard2 ; comparer_rag.py hasard2 corpus et temoin_hasard.py
+  corpus), mêmes mesures et mêmes verdicts que sur les bancs publics ; le glouton avec contexte au hasard dit si le
+  gain du glouton (50 contre 35) vient de la recherche ou de la seule présence de code avant l'énoncé ;
+- passage à 100 tirages de spread1 sur le banc maison (grand_public.sh corpus ; comparer_grand.py corpus, N = 11, 26,
+  51) et système complet (systeme_union.py corpus), mêmes mesures que sur les bancs publics, rapportées à part : le
+  verdict de l'étude reste celui des bancs publics.
+
+Index de 78k, écrit le 2026-12-06 21:36:47, après le témoin au hasard (banc maison : l'union avec la recherche bat l'union
+avec le hasard, 32 gagnés, 15 perdus, p = 0,02 ; bancs publics : 19 gagnés, 12 perdus, p = 0,28, pas d'écart établi) et
+avant sa mesure. L'essai retiré à 20 h 04 est repris parce que le témoin en change l'enjeu : si le gain suit la
+pertinence de ce qu'on trouve, un index plus grand doit donner plus sur les bancs publics.
+- spread1 avec l'index de 78 192 fonctions vérifiées de la fiche 52 (/tmp/minimind_outils/index_voir80k.jsonl), 10
+  tirages, MBPP+ et HumanEval+ (runs verifier_<banc>_spread1_78k) ; mêmes mesures 1 à 7 (comparer_rag.py).
+- Comparaison directe avec spread1 sur l'index de 29 909 (deux_unions.py spread1_78k spread1), hors problèmes à fuite
+  de l'un ou de l'autre. Verdict, somme des deux bancs, test du signe bilatéral : « l'index de 78k fait mieux » si le
+  plafond de l'union à 22 avec 78k bat celui avec 30k avec p < 0,05.
+
+Dimensionnement de la recherche, écrit le 2026-12-06 21:47:45, après les mesures à 10 tirages de rag2, spread1 et du
+témoin au hasard sur le banc maison, de rag2 et du témoin sur les bancs publics, et la seule ligne de résultat de
+spread1 sur MBPP+ (glouton 40, « premier » 73, plafond 87 à 11 candidats) ; avant toute mesure de ces essais, de l'index
+de 78k et des passes à 100 tirages.
+
+Question : sur le banc maison la recherche porte le gain (témoin au hasard). D'où viendrait un gain plus grand : de la
+requête, de la taille de l'index, ou de ce que l'expert sait faire d'un voisin ? Quatre passes, banc maison seulement,
+format spread1, 10 tirages, mêmes réglages que verifier_corpus_spread1, index de 29 909 fonctions sauf mention :
+1. Requête « référence » (verifier.py --query reference, run verifier_corpus_spread1_oracle). Ce n'est pas un système :
+   la requête est la fonction de référence entière (énoncé + solution cachée). Elle donne le plafond d'une meilleure
+   requête avec cet index et cet expert. Un voisin qui ressemble à la référence à 0,9 ou plus (difflib, espaces
+   réduits) n'est jamais montré.
+2. Requête « brouillon » (--query brouillon, run verifier_corpus_spread1_brouillon) : nom + énoncé + la réponse
+   gloutonne ordinaire de l'expert, écrite d'abord sans contexte ; son temps de carte est compté dans l'écriture.
+3. Taille de l'index (--index_size, runs verifier_corpus_spread1_3k et _10k) : 3 000 puis 10 000 fonctions tirées au
+   hasard dans l'index (graine 0), requête ordinaire.
+Mesures : comparer_rag.py <essai> corpus (mesures 1 à 7 contre l'ordinaire) et deux_unions.py <essai> spread1 corpus
+(face à spread1 avec la requête ordinaire et l'index entier, hors problèmes à fuite de l'un ou de l'autre).
+Verdicts, banc maison, test du signe bilatéral sur « premier » à 11 candidats (ligne « premier : A contre B, 11
+candidats » de deux_unions.py), p < 0,05 :
+- « une meilleure requête rapporterait » si la requête référence bat la requête ordinaire ;
+- « le brouillon comme requête rapporte » si la requête brouillon bat la requête ordinaire ;
+- « le gain croît avec la taille de l'index » si l'index entier bat l'index de 3 000 ; 10 000 est rapporté.
+Explication, sans verdict (proximite.py) : réussite avec et sans contexte selon la ressemblance entre la référence et
+le voisin le plus proche montré, pour chaque passe.
+Aucune de ces variantes n'est mesurée sur les bancs publics cette nuit.
+
+Dimensionnement, ajout écrit le 2026-12-06 21:52:21, avant toute mesure de ces essais. Vu entre-temps : spread1 à 10
+tirages sur les bancs publics (union à 22 contre 21 ordinaires, hors fuite : 23 gagnés, 11 perdus, p = 0,058 ; « premier »
+29 contre 25) ; et, dans un essai à blanc sur 4 problèmes du banc maison (mécanique seule, aucun résultat lu), les
+voisins trouvés : pour corpus/2 (bubble_sort), la requête ordinaire ne rend aucun des tris à bulles de l'index parce
+que les mots de la docstring noient ceux du nom (chaque mot de la requête compte une fois, alors que le nom compte
+trois fois du côté de l'index).
+- Une passe de plus, banc maison, mêmes réglages : requête « nom3 » (verifier.py --query nom3, run
+  verifier_corpus_spread1_nom3) : nom + énoncé, les mots du nom demandé comptant trois fois, comme dans l'index
+  (corpus/recherche.py, top(..., stress=)). Verdict de même forme : « le nom compté trois fois rapporte » si elle bat
+  la requête ordinaire (« premier » à 11 candidats, test du signe, p < 0,05, hors fuite).
+- La phrase « aucune de ces variantes n'est mesurée sur les bancs publics » est remplacée par cette règle, appliquée par
+  un script (choisir_requete.py) : si nom3 ou brouillon obtient son verdict sur le banc maison, celle des deux qui a le
+  plus grand écart gagnés − perdus (à égalité nom3, qui ne coûte rien) est mesurée sur MBPP+ puis HumanEval+ à 10
+  tirages (requete_publique.sh, runs verifier_<banc>_spread1_<requête>), mêmes mesures 1 à 7 et même règle de verdict
+  que spread1 (comparer_rag.py), et comparée à spread1 avec la requête ordinaire (deux_unions.py). Si aucune n'obtient
+  son verdict, rien n'est mesuré sur les bancs publics. La requête référence et les index réduits n'y vont jamais.
+- Les passes à 100 tirages de la nuit gardent la requête ordinaire (variante écrite avant elles).
+
+Ajout de lecture, écrit le 2026-12-06 23:01:13, APRÈS la mesure de spread1 à 100 tirages sur MBPP+ (union 51 + 51
+contre 101 ordinaires, hors fuite : plafond 159 contre 147, 26 gagnés, 14 perdus, p = 0,08 ; « premier » 106 contre 99,
+14 contre 7 ; les 101 candidats avec contexte seuls : « premier » 114 contre 100 pour 101 ordinaires, plafond 159
+contre 148) et avant HumanEval+ et le banc maison à 100 tirages. Les verdicts écrits plus haut ne changent pas.
+- comparer_grand.py donne en plus, pour chaque N (101 compris, sans attendre la seconde centaine), « premier » et
+  plafond de N candidats avec contexte contre N candidats ordinaires, avec leur test du signe : sans verdict.
+- systeme_union.py donne en plus la configuration « 101 avec contexte » (juges premier et coder) et ses tests du signe
+  contre « 101 ordinaires » : sans verdict.
+- Constat de bruit à retenir pour lire les mesures à 11 candidats : la même configuration (spread1, mêmes contextes),
+  tirée deux fois, donne « premier » à 11 candidats 73 (passe à 10 tirages) et 88 (10 premiers de la passe à 100) sur
+  MBPP+, plafond 87 et 100 ; les tranches de 10 tirages de la passe à 100 ont entre 199 et 228 tirages justes.
+
+Témoin au hasard à 50 tirages, écrit le 2026-12-06 23:03:06, après spread1 à 100 tirages sur MBPP+ (à nombre égal de
+candidats, hors fuite : 51 avec contexte contre 51 ordinaires, « premier » 105 contre 91, 33 gagnés, 19 perdus,
+p = 0,07 ; plafond 138 contre 130, p = 0,32) et avant HumanEval+ et le banc maison à 100 tirages. À 10 tirages le
+témoin au hasard faisait aussi bien que la recherche sur MBPP+, mais une mesure à 11 candidats varie de 15 problèmes
+d'un tirage à l'autre (73 et 88) : elle ne tranche pas.
+- MBPP+ seulement, format spread1, une fonction prise au hasard dans l'index par candidat (20 fonctions tirées au
+  hasard par problème, graine : rang du problème ; verifier.py --retrieve 1 --spread --random_context), 50 tirages,
+  mêmes réglages (run verifier_mbpp_hasard1_k50).
+- Mesures (temoin_grand.py), hors problèmes à fuite de spread1, à N = 11, 26 et 51 candidats : « premier » et plafond
+  avec contexte trouvé (N premiers de la passe à 100 tirages), avec contexte au hasard, sans contexte ; tirages
+  justes de chacun ; tests du signe.
+- Verdict à N = 51 sur « premier », test du signe bilatéral, p < 0,05 : « la recherche fait mieux que le hasard à 51
+  candidats » si le contexte trouvé bat le contexte au hasard ; « un contexte au hasard suffit » si le contexte au
+  hasard bat les candidats ordinaires. Le plafond est rapporté, sans verdict.
+
+Prolongement de la courbe de taille, écrit le 2026-12-07 00:14:46, après les trois requêtes du dimensionnement (aucune ne
+bat la requête ordinaire sur « premier » à 11 candidats : référence 22 gagnés, 25 perdus ; nom3 25 contre 29 ; brouillon
+20 contre 22 ; rien n'est donc mesuré sur les bancs publics) et une première lecture de proximité (avec la requête
+référence, 59 problèmes sur 600 seulement ont un voisin qui ressemble à la solution à 0,5 ou plus : l'index ne contient
+pas de voisin proche pour 9 problèmes sur 10) ; AVANT la lecture des passes à 3 000 et 10 000 fonctions.
+1. Couverture, sans carte (couverture.py). Index de taille croissante, tous tirés des fichiers 0 à 79 du jeu public
+   (aucun fichier du banc maison, qui vient des fichiers 80 à 239) : 3 000 et 10 000 fonctions (les sous-ensembles des
+   passes), 29 909 (fiche 48), l'index large de la fiche 52 (74 480 fonctions autonomes, non exécutées) et un index
+   « tout » construit pour l'occasion (index_tout.py : toutes les fonctions de premier niveau de ces fichiers, de 2 à
+   40 lignes, sans décorateur ni annotation, valeurs par défaut littérales, textes distincts ; ni autonomie ni
+   exécution exigées). Mesure : nombre de problèmes du banc maison dont le voisin le plus proche (20 premiers rangs,
+   150 tokens au plus, fonction de même nom et quasi-copies ≥ 0,9 écartées) ressemble à la référence à 0,5 ou plus, et
+   à 0,7 ou plus, avec la requête ordinaire et avec la requête référence.
+2. Mesure sur la carte, seulement si la couverture à 0,5 de l'index « tout » avec la requête ordinaire vaut au moins
+   le double de celle de l'index de 29 909 : banc maison, spread1, 10 tirages, requête ordinaire, index large puis
+   index « tout » (runs verifier_corpus_spread1_large et verifier_corpus_spread1_tout), mêmes mesures, face à spread1
+   avec l'index de 29 909 (deux_unions.py). Verdict : « un index plus grand rapporte » si « premier » à 11 candidats
+   avec l'index « tout » bat celui de l'index de 29 909 (test du signe bilatéral, p < 0,05, hors fuite). Sinon, pas de
+   mesure sur la carte et la couverture seule est rapportée.
+3. Priorité : ces passes se placent avant la seconde centaine de tirages ordinaires, dont l'intérêt a baissé depuis
+   que le verdict à 100 candidats est négatif sur les bancs publics ; si le temps manque avant 6 h 30, c'est elle qui
+   saute.
+
+Lecture ajoutée le 2026-12-07 00:22:37, APRÈS les mesures à 100 tirages des bancs publics et le système complet, sans
+verdict : courbe_candidats.py donne la réussite de N candidats avec contexte contre N ordinaires pour N = 6, 11, 26,
+51, 101 et les deux juges (premier, coder). Elle sert à dire si le contexte donne le même résultat avec moins de
+tirages ; elle ne change aucun verdict écrit plus haut.

@@ -1,0 +1,77 @@
+# File de nuit (nuit.sh) : <carte|cpu> <minutes estimées, exécution comprise> <nom> <commande depuis trainer/>
+# Étude 54 (B) : configuration fixée d'avance (choix.txt), bancs publics
+carte 25 rag2_mbpp ../.venv/bin/python -u verifier.py mbpp --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --name verifier_mbpp_rag2 > ../out/evals/verifier_mbpp_rag2.log 2>&1
+carte 20 rag2_humaneval ../.venv/bin/python -u verifier.py humaneval --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --name verifier_humaneval_rag2 > ../out/evals/verifier_humaneval_rag2.log 2>&1
+cpu 5 comparer_rag2 ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py rag2 mbpp humaneval
+# Étude 55 (A) : l'expert juge ses propres candidats (Coder-Reviewer), règle choisie sur le banc maison
+carte 15 relecteur_noter ../.venv/bin/python -u ../docs/etudes/scripts/55/relecteur.py noter corpus mbpp humaneval
+cpu 5 relecteur_juger ../.venv/bin/python -u ../docs/etudes/scripts/55/relecteur.py juger
+# Étude 54 : B sur le banc maison (hors bancs publics) : mêmes voisins pour tous les candidats, ou voisins variés
+carte 35 rag2_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --name verifier_corpus_rag2 > ../out/evals/verifier_corpus_rag2.log 2>&1
+carte 30 spread1_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --name verifier_corpus_spread1 > ../out/evals/verifier_corpus_spread1.log 2>&1
+cpu 5 comparer_rag2_corpus ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py rag2 corpus
+cpu 5 comparer_spread1_corpus ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1 corpus
+cpu 1 choisir_variante ../.venv/bin/python ../docs/etudes/scripts/54/choisir_variante.py rag2 spread1
+# Étude 54, témoin : 2 fonctions de l'index tirées au hasard à la place des 2 plus proches, bancs publics
+carte 25 hasard2_mbpp ../.venv/bin/python -u verifier.py mbpp --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --random_context --name verifier_mbpp_hasard2 > ../out/evals/verifier_mbpp_hasard2.log 2>&1
+carte 20 hasard2_humaneval ../.venv/bin/python -u verifier.py humaneval --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --random_context --name verifier_humaneval_hasard2 > ../out/evals/verifier_humaneval_hasard2.log 2>&1
+cpu 5 temoin_hasard ../.venv/bin/python ../docs/etudes/scripts/54/temoin_hasard.py mbpp humaneval
+# Étude 54, témoin au hasard sur le banc maison
+carte 25 hasard2_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 2 --random_context --name verifier_corpus_hasard2 > ../out/evals/verifier_corpus_hasard2.log 2>&1
+cpu 5 comparer_hasard2_corpus ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py hasard2 corpus
+cpu 5 temoin_hasard_corpus ../.venv/bin/python ../docs/etudes/scripts/54/temoin_hasard.py corpus
+carte 50 variante_publique bash ../docs/etudes/scripts/54/variante_publique.sh
+# Étude 54 : spread1 avec l'index de 78k, bancs publics, 10 tirages
+carte 25 spread1_78k_mbpp ../.venv/bin/python -u verifier.py mbpp --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --index /tmp/minimind_outils/index_voir80k.jsonl --name verifier_mbpp_spread1_78k > ../out/evals/verifier_mbpp_spread1_78k.log 2>&1
+carte 20 spread1_78k_humaneval ../.venv/bin/python -u verifier.py humaneval --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --index /tmp/minimind_outils/index_voir80k.jsonl --name verifier_humaneval_spread1_78k > ../out/evals/verifier_humaneval_spread1_78k.log 2>&1
+cpu 5 comparer_spread1_78k ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_78k mbpp humaneval
+cpu 5 unions_78k_30k ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1_78k spread1 mbpp humaneval
+# Étude 54, passage à l'échelle : la variante retenue, 100 tirages par problème, bancs publics
+carte 80 grand_mbpp bash ../docs/etudes/scripts/54/grand_public.sh mbpp
+cpu 5 comparer_grand_mbpp ../.venv/bin/python ../docs/etudes/scripts/54/comparer_grand.py mbpp
+carte 75 grand_humaneval bash ../docs/etudes/scripts/54/grand_public.sh humaneval
+cpu 5 comparer_grand_public ../.venv/bin/python ../docs/etudes/scripts/54/comparer_grand.py mbpp humaneval
+# Étude 54 : le système complet (candidats réunis + juge), à 100 candidats
+carte 10 systeme_noter_1 ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py noter mbpp humaneval
+cpu 5 systeme_juger_1 ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py juger mbpp humaneval
+# Étude 54, dimensionnement de la recherche (banc maison, spread1, 10 tirages) : requête référence (plafond), nom3, brouillon, index réduits
+carte 15 oracle_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --query reference --name verifier_corpus_spread1_oracle > ../out/evals/verifier_corpus_spread1_oracle.log 2>&1
+cpu 5 comparer_oracle ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_oracle corpus && ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1_oracle spread1 corpus
+carte 15 nom3_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --query nom3 --name verifier_corpus_spread1_nom3 > ../out/evals/verifier_corpus_spread1_nom3.log 2>&1
+cpu 5 comparer_nom3 ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_nom3 corpus && ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1_nom3 spread1 corpus
+carte 17 brouillon_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --query brouillon --name verifier_corpus_spread1_brouillon > ../out/evals/verifier_corpus_spread1_brouillon.log 2>&1
+cpu 5 comparer_brouillon ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_brouillon corpus && ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1_brouillon spread1 corpus
+cpu 1 choisir_requete ../.venv/bin/python ../docs/etudes/scripts/54/choisir_requete.py
+carte 25 requete_publique bash ../docs/etudes/scripts/54/requete_publique.sh
+carte 15 taille3k_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --index_size 3000 --name verifier_corpus_spread1_3k > ../out/evals/verifier_corpus_spread1_3k.log 2>&1
+carte 15 taille10k_corpus ../.venv/bin/python -u verifier.py corpus --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --index_size 10000 --name verifier_corpus_spread1_10k > ../out/evals/verifier_corpus_spread1_10k.log 2>&1
+cpu 5 comparer_tailles ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_3k corpus && ../.venv/bin/python ../docs/etudes/scripts/54/comparer_rag.py spread1_10k corpus && ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1 spread1_3k corpus && ../.venv/bin/python ../docs/etudes/scripts/54/deux_unions.py spread1 spread1_10k corpus
+cpu 5 proximite ../.venv/bin/python ../docs/etudes/scripts/54/proximite.py corpus spread1 spread1_oracle spread1_nom3 spread1_brouillon spread1_3k spread1_10k rag2 hasard2
+# Étude 54, passage à l'échelle sur le banc maison : la variante retenue, 100 tirages par problème
+carte 100 grand_corpus bash ../docs/etudes/scripts/54/grand_public.sh corpus
+cpu 5 comparer_grand_corpus ../.venv/bin/python ../docs/etudes/scripts/54/comparer_grand.py corpus
+carte 10 systeme_noter_corpus ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py noter corpus
+cpu 5 systeme_juger_corpus ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py juger corpus
+# Étude 56 : la lignée « corriger » répare les brouillons de l'expert (deux experts qui communiquent), bancs publics
+carte 35 reparer_mbpp ../.venv/bin/python -u ../docs/etudes/scripts/56/reparer.py mbpp
+carte 40 reparer_humaneval ../.venv/bin/python -u ../docs/etudes/scripts/56/reparer.py humaneval
+cpu 5 reparer_bilan ../.venv/bin/python -u ../docs/etudes/scripts/56/reparer.py bilan
+# Étude 57 : apprendre ses voisins au moment de répondre (TTT-NN), banc maison ; l'écriture ne part que si la mesure le permet
+carte 15 ttt_regler ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py regler
+carte 50 ttt_mesurer ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py mesurer
+carte 45 ttt_ecrire ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py ecrire
+cpu 2 ttt_bilan ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py bilan
+# Étude 57, bancs publics, sous condition (57/choix.txt) : verdict « TTT aide » du banc maison (les deux bancs) ou déclencheur de couverture (MBPP+ seul)
+carte 60 ttt_public_mbpp ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py ecrire mbpp
+carte 40 ttt_public_humaneval ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py ecrire humaneval
+cpu 2 ttt_bilan_public ../.venv/bin/python -u ../docs/etudes/scripts/57/ttt.py bilan mbpp humaneval
+# Étude 54 : témoin au hasard à 50 tirages sur MBPP+ (la tendance à 100 tirages tient-elle à la recherche ?)
+carte 45 hasard1_k50_mbpp ../.venv/bin/python -u verifier.py mbpp --k 50 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --retrieve 1 --spread --random_context --name verifier_mbpp_hasard1_k50 > ../out/evals/verifier_mbpp_hasard1_k50.log 2>&1
+cpu 5 temoin_grand_mbpp ../.venv/bin/python ../docs/etudes/scripts/54/temoin_grand.py mbpp
+# Étude 54 : seconde centaine de tirages ordinaires (graine 1), référence à 200 candidats
+carte 65 second_mbpp ../.venv/bin/python -u verifier.py mbpp --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --seed 1 --name verifier_mbpp_k100_s1 > ../out/evals/verifier_mbpp_k100_s1.log 2>&1
+carte 45 second_humaneval ../.venv/bin/python -u verifier.py humaneval --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 4 --passing_only --seed 1 --name verifier_humaneval_k100_s1 > ../out/evals/verifier_humaneval_k100_s1.log 2>&1
+cpu 5 comparer_grand_200 ../.venv/bin/python ../docs/etudes/scripts/54/comparer_grand.py mbpp humaneval
+# Étude 54 : le système complet, à 200 candidats
+carte 10 systeme_noter_2 ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py noter mbpp humaneval
+cpu 5 systeme_juger_2 ../.venv/bin/python -u ../docs/etudes/scripts/54/systeme_union.py juger mbpp humaneval

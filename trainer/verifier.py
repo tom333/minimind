@@ -14,11 +14,14 @@ Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
         python verifier.py mbpp --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 6 --passing_only --name verifier_mbpp_k100
         python verifier.py corpus --k 100 --batch 96 …   (banc maison de corpus/banc_corpus.py ; --batch obligatoire : la
                                                            réponse gloutonne y est écrite avec les tirages)
+        python verifier.py mbpp --k 10 --batch 96 --retrieve 2 …   (les 2 fonctions de l'index les plus proches de
+                                                           l'énoncé sont écrites avant lui ; réponse gloutonne réécrite)
 """
 
 import argparse
 import ast
 import builtins
+import difflib
 import doctest
 import json
 import os
@@ -130,6 +133,11 @@ def run_chunks(programs, timeout, size=200, workers=1):
     return [results[p] for p in programs]
 
 
+def context(p, j):
+    """Fonctions de l'index écrites avant l'énoncé pour le candidat j (0 : glouton) ; vide sans --retrieve."""
+    return p["contexts"][j] if "contexts" in p else ""
+
+
 if __name__ == "__main__":
     from trainer.reecriture import load_expert, load_jsonl, practice
 
@@ -146,10 +154,20 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=1, help="conteneurs du bac à sable lancés à la fois")
     parser.add_argument("--passing_only", action="store_true", help="tests cachés pour les seuls candidats qui passent les exemples de l'énoncé (tous, sans exemple)")
     parser.add_argument("--name", default="", help="nom du fichier de sortie (out/evals/<nom>.jsonl) et du run MLflow ; vide : verifier_<banc>, sans suivi")
+    parser.add_argument("--retrieve", type=int, default=0, help="fonctions de l'index (corpus/recherche.py) écrites avant l'énoncé, la plus proche en dernier ; 0 : aucune")
+    parser.add_argument("--index", default=os.path.join(ROOT, "dataset", "code", "voir", "fonctions.jsonl"), help="index de --retrieve")
+    parser.add_argument("--context_tokens", type=int, default=150, help="--retrieve : une fonction plus longue (en tokens) est passée")
+    parser.add_argument("--random_context", action="store_true", help="--retrieve : témoin, 20 fonctions de l'index tirées au hasard (graine : rang du problème) à la place des plus proches")
+    parser.add_argument("--spread", action="store_true", help="--retrieve : chaque candidat reçoit d'autres voisins (le glouton les premiers, puis les suivants, en boucle)")
+    parser.add_argument("--query", default="enonce", choices=["enonce", "nom3", "brouillon", "reference"], help="--retrieve : requête = nom + énoncé ; nom3 : les mots du nom comptent trois fois ; brouillon : + la réponse gloutonne ordinaire, écrite d'abord ; reference : la solution cachée (banc maison, plafond d'une meilleure requête, les quasi-copies ne sont pas montrées)")
+    parser.add_argument("--index_size", type=int, default=0, help="--retrieve : ne garder que ce nombre de fonctions de l'index, tirées au hasard (graine 0) ; 0 : toutes")
+    parser.add_argument("--seed", type=int, default=0, help="--batch : graine des tirages (une autre graine donne d'autres tirages des mêmes énoncés)")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
-    if args.bench == "corpus" and not args.batch:
-        parser.error("corpus : --batch obligatoire")
+    if (args.bench == "corpus" or args.retrieve) and not args.batch:
+        parser.error("corpus, --retrieve : --batch obligatoire")
+    if args.query == "reference" and args.bench != "corpus":
+        parser.error("--query reference : banc maison seulement")
     start = time.time()
     model, tok = load_expert(args.device)
     if (
@@ -182,7 +200,7 @@ if __name__ == "__main__":
         ]
     elif args.bench == "corpus":  # banc maison (corpus/banc_corpus.py) : réponse gloutonne écrite ici, avec les tirages
         probs = [
-            {"id": r["task_id"], "prompt": r["prompt"].rstrip(), "head": "", "entry": r["entry_point"], "test": r["test"], "greedy": None}
+            {"id": r["task_id"], "prompt": r["prompt"].rstrip(), "head": "", "entry": r["entry_point"], "test": r["test"], "greedy": None, "reference": r["prompt"] + r["canonical_solution"]}
             for r in map(json.loads, open(os.path.join(ROOT, "dataset", "bancs", "corpus.jsonl"), encoding="utf-8"))
         ]
     else:
@@ -203,6 +221,44 @@ if __name__ == "__main__":
                     }
                 )
     probs = probs[: args.limit] if args.limit else probs
+    drafted, drafting = 0, 0.0  # --query brouillon : brouillons écrits ici, et leurs minutes de carte
+    if args.retrieve:  # l'énoncé est précédé des fonctions de l'index les plus proches ; la réponse gloutonne est réécrite
+        from corpus.recherche import Index
+
+        functions = [json.loads(line) for line in open(args.index, encoding="utf-8")]
+        if args.index_size:  # courbe de taille : un sous-ensemble tiré au hasard
+            import random
+
+            functions = random.Random(0).sample(functions, args.index_size)
+        index = Index(functions)
+        entries = [p["entry"] or re.findall(r"^def (\w+)\(", p["prompt"], re.M)[-1] for p in probs]
+        queries = [e + " " + p["head"] + p["prompt"] for e, p in zip(entries, probs)]
+        if args.query == "brouillon":  # la réponse gloutonne ordinaire, écrite d'abord sans contexte, complète la requête
+            from trainer.evolution import write
+
+            began = time.time()
+            drafts = [p for p in probs if p["greedy"] is None]
+            for p, text in zip(drafts, write(model, tok, [p["prompt"] for p in drafts], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
+                p["greedy"] = text
+            drafted, drafting = len(drafts), (time.time() - began) / 60
+            queries = [q + "\n" + p["greedy"] for q, p in zip(queries, probs)]
+        if args.query == "reference":  # plafond d'une meilleure requête : la solution cachée cherche ses voisins
+            queries = [p["reference"] for p in probs]
+        ranked = index.top(queries, 20, [{e} for e in entries], entries if args.query == "nom3" else None)
+        if args.random_context:  # témoin : mêmes longueurs, même index, sans rapport avec l'énoncé
+            import random
+
+            ranked = [random.Random(n).sample(range(len(index.sources)), 20) for n in range(len(probs))]
+        for p, rows in zip(probs, ranked):
+            near = [index.sources[j] for j in rows if len(tok(index.sources[j], add_special_tokens=False).input_ids) <= args.context_tokens]
+            if args.query == "reference":  # un voisin qui est presque la solution n'est jamais montré
+                flat = " ".join(p["reference"].split())
+                near = [f for f in near if difflib.SequenceMatcher(None, " ".join(f.split()), flat, autojunk=False).ratio() < 0.9]
+            r = args.retrieve
+            picks = [[near[(j * r + i) % len(near)] for i in range(r)] if args.spread and near else near[:r] for j in range(args.k + 1)]
+            p["contexts"] = ["".join(f.rstrip() + "\n\n\n" for f in reversed(pick)) for pick in picks]  # un par candidat, glouton en tête
+            p["prompt"] = p["prompt"].lstrip("\n")  # deux lignes vides entre la dernière fonction et l'énoncé
+            p["greedy"] = None
     name = args.name or f"verifier_{args.bench}"
     out_path = os.path.join(ROOT, "out", "evals", f"{name}.jsonl")
     mlflow = None
@@ -215,12 +271,17 @@ if __name__ == "__main__":
     if args.batch:
         from trainer.evolution import write
 
+        began = time.time()
         missing = [p for p in probs if p["greedy"] is None]
-        for p, text in zip(missing, write(model, tok, [p["prompt"] for p in missing], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
+        for p, text in zip(missing, write(model, tok, [context(p, 0) + p["prompt"] for p in missing], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
             p["greedy"] = text
-        torch.manual_seed(0)
-        prompts = [p["prompt"] for p in probs for _ in range(args.k)]
+        torch.manual_seed(args.seed)
+        prompts = [context(p, 1 + d) + p["prompt"] for p in probs for d in range(args.k)]
         drawn = write(model, tok, prompts, args.max_new, args.device, args.batch, getattr(torch, args.dtype), 0.8)
+        writing = (time.time() - began) / 60 + drafting  # carte seule : ni chargement, ni index
+        print(f"écriture : {writing:.2f} min pour {len(missing) + drafted} réponses gloutonnes et {len(prompts)} tirages", flush=True)
+        if mlflow:
+            track(mlflow, "log_metric", "writing_minutes", writing)
     for n, p in enumerate(probs):
         if args.batch:
             p["candidates"] = [p["greedy"]] + drawn[n * args.k : (n + 1) * args.k]
@@ -245,6 +306,7 @@ if __name__ == "__main__":
     ok = run_chunks(
         [
             probs[i]["head"]
+            + context(probs[i], j)
             + probs[i]["prompt"]
             + probs[i]["candidates"][j]
             + "\n"
@@ -270,6 +332,7 @@ if __name__ == "__main__":
     ok = run_chunks(
         [
             probs[i]["head"]
+            + context(probs[i], j)
             + probs[i]["prompt"]
             + probs[i]["candidates"][j]
             + "\n\n"
@@ -317,7 +380,9 @@ if __name__ == "__main__":
                             "examples_ok",
                             "passed",
                             "choice",
+                            "contexts",
                         )
+                        if k in p
                     },
                     ensure_ascii=False,
                 )
