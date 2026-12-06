@@ -1,0 +1,38 @@
+Étude 55 : choix écrits avant toute mesure, le 2026-12-06 20:04:30
+
+Question : un signal de choix qui ne soit pas la popularité (conclusion de la fiche 53). L'expert note lui-même ses
+candidats, à la manière de Coder-Reviewer (Zhang et al. 2022, arXiv 2211.16490) : aucun entraînement, des passes
+avant seulement.
+- Candidats : tirages de l'expert des passes à 100 tirages (fiches 52 et 53) qui passent les exemples de l'énoncé,
+  textes identiques réunis, ordre de première apparition ; sans les fonctions de l'index (un texte d'une autre main,
+  sous un autre nom, n'a pas de note « coder »). Aucun candidat : réponse gloutonne.
+- Coder : log p(candidat | énoncé). Reviewer : log p(docstring de l'énoncé, exemples compris | code), le code étant
+  l'énoncé sans sa docstring suivi du candidat sans ses lignes de commentaire, puis « # write the docstring for the
+  above function », l'en-tête de la fonction répété et les guillemets ; seule la docstring est notée.
+- Écarts avec l'article : filtre par les exemples de l'énoncé au lieu du seul filtre d'exécution ; pas de rejet des
+  solutions dégénérées ni de pyminifier (les commentaires sont retirés, les noms gardés) ; modèle de 250M (l'article
+  va de 1 à 175 milliards de paramètres).
+- Règles comparées sur le banc maison (600 problèmes) : n.coder-reviewer (les deux notes divisées par leur nombre de
+  tokens, sommées), coder-reviewer (somme des log-probabilités), reviewer, n.coder, coder. Repères sur les mêmes
+  candidats : premier, accord, consensus fuzz domaine (règle retenue à la fiche 53), hasard, plafond.
+- Choix : la règle de modèle au meilleur score sur le banc maison (à égalité, la première de la liste ci-dessus),
+  écrite dans out/nuit/relecteur_choix.txt avant la lecture des bancs publics par le même script.
+- Mesure finale : MBPP+ et HumanEval+, toutes les règles rapportées. Verdict, sur la somme des deux bancs, test du
+  signe bilatéral sur les problèmes discordants : « le relecteur aide » si la règle retenue bat « premier » avec
+  p < 0,05 ; « le relecteur bat le vote » si elle bat « consensus fuzz domaine » avec p < 0,05 ; sinon négatif.
+
+Tour 2, écrit le 2026-12-06 20:54:16, APRÈS le tour 1 (règle retenue : coder ; banc maison : coder 132, vote 144, premier 123 ;
+MBPP+ : coder 111, vote 108, premier 100 ; HumanEval+ : 23, 22, 19 ; le reviewer est sous le hasard partout) et AVANT
+toute mesure d'une règle mêlée.
+
+Question : le vote (popularité des comportements) et la note coder (probabilité du texte) se trompent-ils sur les
+mêmes problèmes ? Trois règles sans paramètre les réunissent, sur les mêmes candidats, sans carte (relecteur2.py) :
+- rangs : somme du rang au consensus fuzz domaine et du rang à la note coder ; la plus petite, puis le meilleur
+  rang au consensus, puis le premier candidat.
+- masse : groupes de candidats aux sorties identiques sur les sondes du domaine ; poids d'un groupe = somme des
+  probabilités p(candidat | énoncé) de ses textes distincts ; le groupe le plus lourd, puis son texte le plus probable.
+- mixte : note de consensus divisée par la meilleure du problème + part de probabilité du candidat parmi les
+  candidats du problème ; la plus haute.
+Choix sur le banc maison (meilleur score ; à égalité, l'ordre ci-dessus), écrit dans out/nuit/relecteur_choix.txt
+avant la lecture des bancs publics. Verdict, somme MBPP+ et HumanEval+, test du signe bilatéral : « le mélange bat
+le vote » si la règle retenue bat consensus fuzz domaine avec p < 0,05 ; « le mélange bat coder » de même.
