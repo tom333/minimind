@@ -1,0 +1,36 @@
+Étude 59 — fusion évolutive des acquis (trainer/fusion.py), premier lancement.
+Règles écrites le 07 décembre 2026 à 09:25:41, avant tout lancement et toute mesure.
+
+Accord : « go pour les 3 » (7 décembre, vers 9 h 20) : la carte pour la fusion, une marche « fonction dans un vrai
+module » construite sur processeur, le téléchargement de DS-1000, un générateur de tâches data par programme. Le plan
+de la fusion avait été validé le 5 décembre (niches, puis fusion évolutive des acquis). But rappelé par l'utilisateur :
+un logiciel complet, une analyse data, des vrais cas quotidiens ; pas des fonctions d'exercice.
+
+Acquis : les 8 lignées de niches_s1 (fiche 50 ; places 0 à 7 = écrire, compléter, corriger, prédire, écrire,
+compléter, corriger, prédire), toutes au génome : un coefficient négatif peut retrancher un acquis (la fiche 50
+conseille d'écarter compléter ; c'est laissé à la sélection).
+Réglages : ceux par défaut de fusion.py (population 64, élite 8, sigma 0,1, note « full », lot de jugement de 128
+problèmes tirés à neuf dans la réserve de 4096, 1024 problèmes tenus à part, graine de partage 0 = celle de niches_s1,
+garde MBPP+ moitié B toutes les 3 générations, au journal seulement), avec --dtype bfloat16 (comme niches_s1),
+--hours 3.7, --name fusion_s1.
+Sélection : sur le mélange de tâches du corpus seulement ; ni le banc maison ni les bancs publics ne choisissent rien.
+
+Mesures après la série : le meilleur génome (out/evolution/fusion_s1_meilleur_1024.pth) écrit avec le protocole de
+l'étude 58 (trainer/verifier.py --weights, --k 10 --batch 96 --dtype bfloat16 --max_new 256 --workers 4
+--passing_only), dans cet ordre :
+1. banc maison (600 problèmes, fonctions d'auteur jamais lues, fichiers 80 à 239) : mesure principale ;
+2. MBPP+ puis HumanEval+ : garde ;
+3. bancs standards (trainer/eval_bench.py, 11 épreuves) du meilleur, puis de l'ancêtre expert-code-edu-s1 (aucune
+   référence enregistrée pour lui) : lecture sans verdict.
+Si la série s'arrête avant sa note finale, aucune mesure n'est lancée. Aucune passe ne démarre après 15 h 45 (la carte
+sert à un autre projet après 17 h).
+
+Verdicts (docs/etudes/scripts/59/bilan.py ; test du signe bilatéral sur les problèmes discordants, p < 0,05) :
+V1 (principal) « la fusion dépasse la meilleure lignée » : banc maison, « premier » à 11 candidats, le meilleur génome
+   contre corriger2 (100 sur 600 à l'étude 58) : gagnés > perdus et p < 0,05.
+V2 « la fusion dépasse l'expert » : même mesure contre l'expert (11 premiers candidats de sa passe à 100 ; 73 sur 600).
+Garde : MBPP+ et HumanEval+ réunis, « premier » à 11 candidats, le meilleur contre l'expert ; un recul significatif
+   (perdus > gagnés, p < 0,05) sera écrit dans la fiche, il n'annule pas V1.
+Lectures sans verdict : note finale de fusion.py sur les 1024 problèmes tenus à part (meilleur, chaque lignée seule,
+moyenne des acquis, ancêtre) ; réponse gloutonne et plafond à 11 ; lignées predire7 et ecrire4 de l'étude 58 ; génome
+du meilleur (poids donnés à chaque acquis).
