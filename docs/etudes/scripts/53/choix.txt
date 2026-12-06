@@ -1,0 +1,3 @@
+Choix fixé le 2026-12-06 17:09:01 avant toute mesure des règles des tours 1 à 3 sur HumanEval+ et MBPP+ :
+règle retenue = « consensus fuzz domaine » (banc maison : 158/600 ; accord de la fiche 52 : 149 ; plafond 206).
+Départage avec « accord fuzz domaine » (158 aussi) : moins de pertes face à l'accord (3 contre 5).

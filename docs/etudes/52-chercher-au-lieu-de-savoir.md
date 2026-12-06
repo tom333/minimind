@@ -207,7 +207,7 @@ HumanEval+, en une seule réponse gloutonne, fiche 43 : SmolLM2-360M 9,8 %, Qwen
 
 **Reproduire.** Candidats, depuis `trainer/` : `python verifier.py humaneval|mbpp --k 100 --batch 96 --dtype bfloat16
 --max_new 256 --workers 4 --passing_only --name verifier_<banc>_k100` (RTX 3060, Docker requis). Le reste tourne sur
-processeur, par des scripts ponctuels rangés avec leurs journaux dans `out/analyses/52/` (hors dépôt) :
+processeur, par des scripts ponctuels (`docs/etudes/scripts/52/` ; journaux dans `out/analyses/52/`, hors dépôt) :
 `reparer_un_token.py`, `recherche_v2.py <index> <nom>`, `juge_accord.py <index> <nom>`, `systeme_k100.py <index> <nom>
 10 _k100 <bancs> <tirages>`, `courbe_tirages.py`, `fuite.py`, `telecharger_python.py` puis `index_verifie.py` pour
 agrandir l'index (`dataset/code/voir/fonctions_080_159.jsonl` et `fonctions_160_239.jsonl`, réunis sans doublon à

@@ -111,5 +111,5 @@ bruit, seule la tendance d'ensemble se lit.
 depuis la racine `python trainer/banc_code.py c6_cible10=out/evolution/cible_corriger6_population.pt#0@out/experts/fiche_250m_code.json
 … c6_hasard30=…#5@… --device cuda --mlflow_experiment minimind-evolution` (rangs : ciblé, taille, hasard à 10 %, puis
 à 30 %). Mesures dans `out/evolution/cible_corriger6.json` et `out/evals/banc_cible_corriger6.log` ; MLflow :
-expérience `minimind-evolution`, runs `cible_corriger6` et `c6_*`. Contrôles sur processeur : scripts ponctuels et
-journaux dans `out/analyses/51/` (hors dépôt).
+expérience `minimind-evolution`, runs `cible_corriger6` et `c6_*`. Contrôles sur processeur : scripts ponctuels dans
+`docs/etudes/scripts/51/`, journaux dans `out/analyses/51/` (hors dépôt).
