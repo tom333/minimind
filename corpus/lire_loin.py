@@ -11,7 +11,10 @@ Mesure (ailleurs) : perte moyenne sur ces tokens, contexte entier contre les 2 0
 mieux). Un fichier est gardé s'il a 16 tokens notés au moins, de 4 noms distincts au moins.
 
 Usage : python -m corpus.lire_loin --files 0-79 --count 600     → dataset/code/voir/lire_loin.jsonl (sélection)
-        python -m corpus.lire_loin --files 80-239 --count 300   → dataset/bancs/lire_loin.jsonl (mesure)
+        python -m corpus.lire_loin --files 80-89 --count 300    → dataset/bancs/lire_loin.jsonl (mesure, sans les
+                                                                  extraits dont les 2 048 premiers tokens sont déjà
+                                                                  côté sélection : copies d'un fichier d'un dépôt à
+                                                                  l'autre)
 """
 
 import bisect
@@ -110,6 +113,11 @@ if __name__ == "__main__":
     for r in found:  # un fichier recopié d'un dépôt à l'autre ne compte qu'une fois
         unique.setdefault(r.pop("md5"), r)
     rows = list(unique.values())
+    selection = int(args.files.split("-")[0]) < 80  # corpus/modules.py:files : sous 80, les parquets d'entraînement
+    chosen = os.path.join(ROOT, "dataset", "code", "voir", "lire_loin.jsonl")
+    if not selection and os.path.exists(chosen):
+        seen = {hashlib.md5(json.dumps(json.loads(line)["ids"][:WINDOW]).encode()).hexdigest() for line in open(chosen, encoding="utf-8")}
+        rows = [r for r in rows if hashlib.md5(json.dumps(r["ids"][:WINDOW].tolist()).encode()).hexdigest() not in seen]
     df = {}
     for r in rows:
         for name in r.pop("vocab"):
@@ -122,7 +130,6 @@ if __name__ == "__main__":
     rows = [r for r in rows if len(r["scored"]) >= 16 and r["names"] >= 4]
     random.Random(0).shuffle(rows)
     rows = rows[: args.count]
-    selection = int(args.files.split("-")[0]) < 80  # corpus/modules.py:files : sous 80, les parquets d'entraînement
     out = args.out or os.path.join(ROOT, "dataset", *(("code", "voir") if selection else ("bancs",)), "lire_loin.jsonl")
     with open(out, "w", encoding="utf-8") as fh:
         for r in rows:
