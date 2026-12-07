@@ -171,10 +171,11 @@ def write(model, tok, prompts, max_new, device, batch, dtype=torch.float32, temp
     amp = torch.autocast("cuda", dtype=dtype, enabled=dtype != torch.float32 and device.startswith("cuda"))
     start = 0
     while start < len(order):
-        # Lot réduit pour les longues invites : leur calcul tient les scores d'attention de toutes les paires de tokens
-        # (lot × longueur², en float32). Au plus `batch` invites de 256 tokens, autant de paires au-delà.
+        # Lot réduit pour les longues invites : le cache K/V tient lot × (longueur + max_new) tokens (les scores
+        # d'attention ne sont plus gardés, model/attention.py:static_attention). Au plus `batch` invites de 256 tokens,
+        # autant de tokens au-delà.
         longest = len(ids[order[min(start + batch, len(order)) - 1]])
-        rows = order[start : start + max(1, min(batch, batch * 256 * 256 // longest**2))]
+        rows = order[start : start + max(1, min(batch, batch * (256 + max_new) // (longest + max_new)))]
         start += len(rows)
         width = max(len(ids[i]) for i in rows)
         x = torch.tensor([[0] * (width - len(ids[i])) + ids[i] for i in rows], device=device)

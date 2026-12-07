@@ -216,17 +216,21 @@ class Attention(nn.Module):
         return output, past_kv
 
     def static_attention(self, xq, xk, xv, cache, attention_mask):
-        """Le chemin manuel ci-dessus, avec un cache réservé d'avance : les têtes Q qui partagent une tête K/V la lisent
-        ensemble ([lot, têtes K/V, n_rep × tokens, dim]), sans répéter K et V. Rend [lot, tokens, têtes × dim]."""
+        """Le chemin manuel ci-dessus (mêmes masques : -inf pour les tokens à venir, -1e9 pour le remplissage), avec un
+        cache réservé d'avance, calculé par scaled_dot_product_attention : la matrice des scores n'est pas gardée en
+        float32 (son noyau la parcourt par blocs), seul le masque l'est, dans la précision du calcul. Les têtes Q qui
+        partagent une tête K/V la lisent ensemble ([lot, têtes K/V, n_rep × tokens, dim]), sans répéter K et V.
+        Rend [lot, tokens, têtes × dim]."""
         bsz, seq_len = xq.shape[:2]
         keys, values = cache.write(xk, xv)  # [lot, têtes K/V, positions écrites, dim]
         q = xq.transpose(1, 2).reshape(bsz, self.n_local_kv_heads, self.n_rep * seq_len, self.head_dim)
-        scores = (q @ keys.transpose(-2, -1)).float() / math.sqrt(self.head_dim)
-        scores = scores.view(bsz, self.n_local_kv_heads, self.n_rep, seq_len, -1)
-        if self.is_causal and seq_len > 1:  # les nouveaux tokens ne voient pas ceux qui les suivent
-            scores[..., -seq_len:] += torch.full((seq_len, seq_len), float("-inf"), device=scores.device).triu(1)
-        if attention_mask is not None:  # remplissage : ignoré
-            scores += (1.0 - attention_mask[:, None, None, None, :]) * -1e9
-        weights = self.attn_dropout(F.softmax(scores, dim=-1).type_as(q))
-        output = weights.view(bsz, self.n_local_kv_heads, self.n_rep * seq_len, -1) @ values
+        mask = None
+        if (self.is_causal and seq_len > 1) or attention_mask is not None:
+            mask = q.new_zeros(bsz, 1, seq_len, keys.shape[2])
+            if self.is_causal and seq_len > 1:  # les nouveaux tokens ne voient pas ceux qui les suivent
+                mask[..., -seq_len:] = torch.full((seq_len, seq_len), float("-inf"), device=q.device).triu(1)
+            if attention_mask is not None:  # remplissage : ignoré
+                mask += ((1.0 - attention_mask[:, None, None, :]) * -1e9).to(q.dtype)
+            mask = mask.repeat(1, 1, self.n_rep, 1)  # une ligne par tête Q du groupe, dans l'ordre de q
+        output = F.scaled_dot_product_attention(q, keys, values, attn_mask=mask, dropout_p=self.dropout if self.training else 0.0)
         return output.view(bsz, self.n_local_heads, seq_len, self.head_dim).transpose(1, 2).reshape(bsz, seq_len, -1)
