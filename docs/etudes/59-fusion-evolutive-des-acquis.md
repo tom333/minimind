@@ -1,0 +1,161 @@
+# 59 — Fusion évolutive des acquis, et premières marches vers les vrais cas
+
+**Question.** Les fiches 49 à 51 ont fait évoluer des copies de l'expert code 250M dans des niches de tâches (écrire,
+compléter, corriger, prédire), chacune apprenant de ses propres succès. La fiche 58 a montré que ces acquis sont réels
+sur du vrai code de dépôt jamais lu (banc maison), sans passer aux bancs d'exercices. Reste le cœur d'un algorithme
+génétique, jamais lancé (`trainer/fusion.py`, écrit à la fiche 51) : croiser ces acquis. Un génome qui dose l'acquis
+de chaque lignée, couche par couche, sélectionné sur le mélange de tâches du corpus, fait-il mieux que chacun de ses
+parents ?
+
+Le même jour, l'utilisateur précise son but : « un logiciel complet, ou une analyse data ... des vrais cas
+quotidiens », pas écrire une fonction. Trois pièces sont construites à côté pour s'en approcher (accord : « go pour
+les 3 ») : DS-1000 comme repère d'analyse de données réelle, une marche « une fonction dans un vrai module », une
+niche de tâches data générées par programme.
+
+**Protocole** (écrit avant toute mesure : `docs/etudes/scripts/59/choix.txt`, avec deux ajouts datés).
+- *Acquis* : les 8 lignées de la fiche 50 (δ = poids de la lignée − poids de l'ancêtre). *Génome* : un coefficient
+  par acquis et par groupe de couches (8 × 19). *Enfant* : ancêtre + Σ coefficient × acquis (arithmétique des tâches
+  par couche, Ilharco et al. 2023 ; recherche évolutive des coefficients à la manière d'Akiba et al. 2024).
+- *Population* : 64 génomes ; au départ l'ancêtre, chaque lignée seule, la moyenne et la somme des acquis, puis des
+  génomes tirés autour de la moyenne ; élite de 8 ; croisement uniforme et mutation gaussienne (σ 0,1).
+- *Sélection* : réponses gloutonnes sur un lot de 128 problèmes tirés à neuf à chaque génération dans une réserve de
+  4 096 problèmes du corpus jamais vécus par les lignées ; note = part des problèmes entièrement justes, rapportée à
+  l'ancêtre sur le même lot. Ni le banc maison ni les bancs publics ne choisissent rien.
+- *Mesures* : note finale de `fusion.py` sur 1 024 problèmes tenus à part ; le meilleur génome écrit sur le banc
+  maison, MBPP+ et HumanEval+ avec le protocole de la fiche 58 (réponse gloutonne et 10 tirages) ; bancs standards
+  (`eval_bench.py`) ; DS-1000.
+- *Verdicts fixés d'avance* (test du signe bilatéral sur les problèmes discordants, p < 0,05) : V1 « la fusion
+  dépasse la meilleure lignée » (banc maison, « premier » à 11 candidats, contre corriger 2 : 100 sur 600 à la fiche
+  58) ; V2 « la fusion dépasse l'expert » (même mesure, 73 sur 600). Bancs publics : garde.
+
+## 1. La fusion
+
+14 générations en 233 minutes de carte (RTX 3060, bfloat16) ; 64 génomes notés par génération.
+
+*Trajectoire.* Avance du meilleur génome d'une génération sur l'ancêtre, mesurée sur le lot neuf de la génération
+suivante, donc sans biais de sélection (points de problèmes entièrement justes, plus haut = mieux ; écart type d'une
+note sur un lot : ±3 points) :
+
+| Génération | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Avance sur l'ancêtre | +10,2 | +7,8 | +19,5 | +21,1 | +16,4 | +15,6 | +15,6 | +15,6 | +18,0 | +8,6 | +8,6 | +14,1 | +18,0 |
+
+- Le palier est atteint dès la génération 3 (67 minutes) ; ensuite, rien ne monte au-delà du bruit des lots. La
+  diversité des gènes ne baisse pas (0,18 au départ, 0,27 à la fin) : la population n'a pas convergé.
+
+*Note finale* sur les 1 024 problèmes tenus à part (entièrement justes en %, plus haut = mieux ; écart type ±1,4
+point sur le total) :
+
+| Modèle | Tout | compléter | corriger | écrire | prédire |
+|---|---|---|---|---|---|
+| Ancêtre (expert code 250M) | 14,6 | 15,5 | 7,1 | 5,9 | 28,6 |
+| Moyenne des 8 acquis | 19,9 | **20,2** | 13,3 | 11,8 | 33,3 |
+| Meilleure lignée seule de la colonne | 26,9 (corriger 2) | 18,9 (prédire 3) | **49,4** (corriger 2) | 11,4 (corriger 2) | **37,3** (prédire 3) |
+| **Fusion** (meilleur génome) | **27,9** | 18,9 | 46,3 | **14,1** | 31,5 |
+
+- Face à l'ancêtre : +13,3 points, très au-delà du bruit. Face à la meilleure lignée seule : +1,0 point, dans le
+  bruit. La fusion est un généraliste : meilleure en écrire (+2,7 points), moins bonne que les spécialistes en
+  corriger (−3,1) et en prédire (−5,8).
+- Le génome retenu puise surtout dans les deux acquis « corriger » (coefficient moyen 0,56 et 0,40 ; jusqu'à 1,81
+  pour un groupe de couches), puis « prédire » (0,22 et 0,18) ; presque rien d'« écrire » et de « compléter » (0,08
+  à 0,17). Somme des coefficients moyens : 1,81.
+
+## 2. Verdicts, et garde
+
+Banc maison (600 problèmes de fonctions de dépôt jamais lues), réponse gloutonne et 10 tirages par modèle, candidats
+vérifiés sur les exemples de l'énoncé (protocole de la fiche 58). Problèmes réussis, plus haut = mieux ; bruit
+d'environ ±7 sur 600 :
+
+| Modèle | glouton | premier 11 | plafond 11 |
+|---|---|---|---|
+| Expert | 35 | 73 | 95 |
+| Écrire 4 | 46 | 93 | 113 |
+| Prédire 7 | 45 | 93 | 115 |
+| Corriger 2 | 43 | **100** | 118 |
+| **Fusion** | **46** | 94 | **119** |
+
+- **V1, « la fusion dépasse la meilleure lignée » : non.** 94 contre 100 ; 27 problèmes gagnés, 33 perdus,
+  p = 0,52 : dans le bruit, un peu en dessous.
+- **V2, « la fusion dépasse l'expert » : oui.** 94 contre 73 ; 50 gagnés, 29 perdus, p = 0,024.
+- *Contrôle fait après coup, sans verdict* (`controle_niches.py`) : 24 problèmes du banc ont le même corps qu'une
+  fonction d'où viennent les tâches des niches. Sans eux (576 problèmes) : fusion 92, expert 70 (50 gagnés, 28
+  perdus, p = 0,017), corriger 2 98 (27 gagnés, 33 perdus) : rien ne change.
+
+*Garde, bancs publics* (problèmes réussis, plus haut = mieux) :
+
+| Modèle | MBPP+ glouton | MBPP+ premier 11 | MBPP+ plafond 11 | HumanEval+ glouton | HumanEval+ premier 11 | HumanEval+ plafond 11 |
+|---|---|---|---|---|---|---|
+| Expert | **40** | **71** | 87 | **8** | 12 | **15** |
+| Corriger 2 | 35 | 65 | 77 | 4 | 12 | **15** |
+| Prédire 7 | 33 | 70 | **90** | 5 | 11 | 14 |
+| Écrire 4 | 36 | 67 | 79 | 2 | 5 | 7 |
+| **Fusion** | 26 | 60 | 69 | 5 | 12 | 13 |
+
+- Garde fixée d'avance (« premier 11 », bancs réunis, fusion contre expert) : 23 gagnés, 34 perdus, p = 0,18 : pas
+  de recul significatif.
+- Lecture hors verdict : sur MBPP+, la fusion est la plus basse de tous les modèles ; sa réponse gloutonne recule
+  nettement face à l'expert (26 contre 40 ; 8 gagnés, 22 perdus, p = 0,016), son plafond aussi (69 contre 87,
+  p = 0,018). L'acquis de la fusion est propre aux fonctions de dépôt, comme celui des lignées (fiche 58), et il
+  coûte davantage sur les exercices.
+
+*Bancs standards* (`eval_bench.py`, plus haut = mieux ; hasard 0,25 sauf piqa 0,50 et xnli 0,33) :
+
+| Tâche | SmolLM2-135M | SmolLM2-360M | Expert | Fusion |
+|---|---|---|---|---|
+| hellaswag | 0,432 | 0,563 | 0,286 | 0,285 |
+| arc_easy | 0,587 | 0,679 | 0,304 | 0,309 |
+| piqa | 0,686 | 0,721 | 0,532 | 0,532 |
+| sciq | 0,786 | 0,865 | 0,605 | 0,618 |
+| belebele (anglais) | 0,249 | 0,262 | 0,223 | 0,239 |
+| french_bench_hellaswag | 0,291 | 0,318 | 0,282 | 0,277 |
+| xnli_fr | 0,353 | 0,371 | 0,349 | 0,336 |
+
+- La fusion égale l'expert (tous les écarts sous 1,3 écart type) ; tous deux restent loin des généralistes publics,
+  ce qui est attendu d'un expert du code de 250M.
+
+## 4. Un fichier complet, et lire loin
+
+Le même jour, l'utilisateur précise encore : « Le modèle doit pouvoir travailler sur un fichier complet. Là, on ne
+fait que de la création. Sur un vrai cas, il doit pouvoir analyser plusieurs fichiers pour corriger un bug par
+exemple » ; puis « pas de réentraînement classique. on reste sur l'amélioration en algorithme génétique. il faut
+également une taille de contexte suffisante pour l'usage » (8 192 tokens d'abord, bien plus à terme ; l'apprentissage
+sur ses réussites est gardé). Deux terrains sont construits sur le processeur, sans carte et sans aucun modèle.
+
+*Corriger un bogue dans un fichier complet* (`corpus/bogues.py`). Un vrai fichier autonome du corpus local (jusqu'à
+30 000 caractères) ; un bogue d'un token est injecté à sa place dans une fonction appelée par d'autres (les
+substitutions de la niche « corriger » : opérateur, comparaison, and/or, True/False, min/max, entier ± 1) ; le
+modèle lit le fichier entier et le rapport d'un test qui échoue, au format de la niche, puis écrit la fonction juste.
+*Marche 1* : le test qui échoue appelle la fonction boguée, l'énoncé finit par sa signature. *Marche 2* : il appelle
+une fonction qui s'en sert ; l'énoncé finit par `def` et le modèle doit trouver le coupable. Tests cachés : ceux de
+la marche « module » (comportement du code d'origine, appels de la fonction et de ses appelants qui en dépendent ;
+médiane 46 par tâche). Contre-épreuve : la solution d'origine, écrite à la suite de l'énoncé, passe tous les tests
+deux fois dans les conditions de la notation (2 % des tâches écartées) ; recopier la version boguée n'est jamais
+entièrement juste.
+
+| Jeu | Tâches | marche 1 | marche 2 | énoncé ≤ 1 792 tokens | 1 793 à 4 096 | 4 097 à 7 680 | bogue à plus de 2 048 tokens de la fin | dépôts |
+|---|---|---|---|---|---|---|---|---|
+| Banc (fichiers 80-239) | 1 442 | 969 | 473 | 924 | 372 | 146 | 202 | 912 |
+| Niche (fichiers 0-79) | 827 | 563 | 264 | 552 | 196 | 79 | 107 | 547 |
+
+*Lire loin* (`corpus/lire_loin.py`). Les 8 192 premiers tokens de vrais fichiers Python plus longs ; sont notés les
+noms propres au fichier écrits dans les 1 024 derniers tokens, quand ils apparaissent dans le code au-dessus de la
+fenêtre des 2 048 derniers tokens (la longueur d'entraînement de l'expert) et nulle part dans cette fenêtre, ni dans
+le code, ni dans une chaîne, ni dans un commentaire. Les noms présents dans plus de 1 % des extraits (append, text…)
+ne comptent pas : ils se devinent sans contexte. Mesure prévue : perte moyenne sur ces tokens, contexte entier contre
+les 2 048 derniers tokens seuls (plus bas = mieux) : un signal continu, là où un taux de réussite serait d'abord nul.
+Sélection : 600 extraits (sur 32 169 trouvés dans les fichiers 0-79) ; mesure : 281 extraits (fichiers 80-89) ;
+médiane 39 et 41 tokens notés par extrait.
+
+*Hygiène des bancs* (`deja_vus.py`). Du code est recopié d'un dépôt à l'autre : 199 tâches « bogues » sur 1 641
+(12,1 %), 65 tâches « module » sur 577 (11,3 %) et 19 extraits « lire loin » sur 300 (6,3 %) ont leur fonction, ou
+leurs 2 000 premiers caractères, à l'identique dans les fichiers d'entraînement 0-79. Ils sont retirés des bancs
+« bogues » et « lire loin », jamais mesurés ; le banc « module », déjà au programme, est lu à part sur ses tâches
+jamais vues. La relecture du code (contrôle de simplicité avant commit) a trouvé quatre défauts, tous corrigés avant
+les constructions finales, dont un qui touchait des tâches déjà construites : le corps des tâches « module » collait
+à leur signature, du code invalide pour l'apprentissage sur ses réussites (302 lignes sur 340 ; 0 après correction).
+
+*Mémoire de l'attention à 8 192 tokens.* Les passes avant sans cache (perte de « lire loin ») passent par
+`scaled_dot_product_attention`, qui ne garde pas la matrice des scores : 8 192 tokens tiennent. L'écriture
+(`evolution.write`) garde au contraire les scores en float32 : à 8 192 tokens, environ 2,1 Go par couche et par
+séquence, donc une séquence à la fois. Au-delà de 8 192 tokens, il faudra faire passer l'écriture par le même calcul
+(un changement de code, sans réentraînement).
