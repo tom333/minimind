@@ -64,25 +64,21 @@ def reading(banc):
 
 
 def selection(path):
-    """La sélection voit-elle de vraies différences ? (ajout du 7 décembre, comme docs/etudes/scripts/59/bruit_selection.py)
-    Pour les élites choisies ensemble à une génération : corrélation entre leur gain sur le lot qui les a choisies et
-    leur gain sur le lot suivant, centrés dans la cohorte (la référence commune s'annule) ; générations 0 à 2, puis 3
-    et suivantes ; test par permutation (2 000 tirages, graine 0). Proche de 0 : la sélection tire au sort."""
-    gens = [r for r in map(json.loads, open(path, encoding="utf-8")) if "generation" in r]
-    pairs = {"générations 0 à 2": [], "générations 3 et suivantes": []}
-    for now, nxt in zip(gens, gens[1:]):
-        later = {json.dumps(ind["genome"]): ind["judged"][-1] for ind in nxt["individuals"]}
-        cohort = [(ind["judged"][-1], later[json.dumps(ind["genome"])]) for ind in now["individuals"] if json.dumps(ind["genome"]) in later]
-        a, b = statistics.fmean(x for x, _ in cohort), statistics.fmean(y for _, y in cohort)
-        pairs["générations 0 à 2" if now["generation"] < 3 else "générations 3 et suivantes"] += [(x - a, y - b) for x, y in cohort]
-    rng, out = random.Random(0), {}
-    for period, p in pairs.items():
-        xs, ys = [x for x, _ in p], [y for _, y in p]
-        if len(set(xs)) < 2 or len(set(ys)) < 2:
-            continue
-        r = statistics.correlation(xs, ys)
-        drawn = sum(abs(statistics.correlation(xs, rng.sample(ys, len(ys)))) >= abs(r) for _ in range(2000))
-        out[period] = {"élites": len(p), "corrélation": r, "p (permutation)": drawn / 2000}
+    """Le classement de la recherche tient-il sur des extraits neufs ? (ajout du 7 décembre, CMA-ES) Les candidats au
+    choix (les meilleurs génomes de la série et la moyenne finale de CMA-ES) ont une perte sur les extraits de recherche
+    et une sur les extraits de validation : corrélation de rang (Spearman) entre les deux, test par permutation (2 000
+    tirages, graine 0). Proche de 0 : la recherche départage des génomes que des extraits neufs ne départagent pas."""
+    rows = [r["validation"] for r in map(json.loads, open(path, encoding="utf-8")) if "validation" in r]
+    if not rows:
+        return {}
+    found = rows[-1]
+    xs, ys = [c["search"] for c in found["candidates"]], [c["validation"] for c in found["candidates"]]
+    out = {"candidats": len(xs), "retenu": found["chosen"], "retenu = moyenne finale de CMA-ES": found["candidates"][found["chosen"]]["center"]}
+    out["gain du retenu sur la validation, nats par token"] = found["short"]["far"] - ys[found["chosen"]]
+    if len(set(xs)) > 1 and len(set(ys)) > 1:
+        r, rng = statistics.correlation(xs, ys, method="ranked"), random.Random(0)
+        drawn = sum(abs(statistics.correlation(xs, rng.sample(ys, len(ys)), method="ranked")) >= abs(r) for _ in range(2000))
+        out |= {"corrélation de rang": r, "p (permutation)": drawn / 2000}
     return out
 
 
@@ -138,9 +134,9 @@ def main():
         metrics |= {ascii_name(f"tail {k}"): v for k, v in far["1 024 derniers tokens, nats par token"].items()}
         metrics |= {ascii_name(f"far {duel} {k}"): v for duel, r in far["face à face"].items() for k, v in r.items()}
         metrics["temperature_best"] = far["génome du meilleur"]["température"]
-    for period, v in report.get("sélection, lecture sans verdict", {}).items():
-        key = "early" if period.startswith("générations 0") else "late"
-        metrics |= {f"selection_corr_{key}": v["corrélation"], f"selection_p_{key}": v["p (permutation)"], f"selection_elites_{key}": v["élites"]}
+    checked = report.get("sélection, lecture sans verdict", {})
+    if "corrélation de rang" in checked:
+        metrics |= {"selection_spearman": checked["corrélation de rang"], "selection_p": checked["p (permutation)"], "selection_candidates": checked["candidats"]}
     for group, g in report["bogues"].items():
         metrics |= {ascii_name(f"bogues {group} {k}"): v for k, v in g.items() if k != "face à face"}
         metrics |= {ascii_name(f"bogues {group} {duel} {k}"): v for duel, r in g["face à face"].items() for k, v in r.items()}

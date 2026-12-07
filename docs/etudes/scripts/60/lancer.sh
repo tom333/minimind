@@ -1,15 +1,17 @@
 #!/bin/bash
 # Étude 60 : gènes de RoPE (trainer/genes_rope.py). À lancer seulement avec l'accord de l'utilisateur pour la carte (elle
 # sert aussi à un autre projet), et après choix.txt (verdicts fixés avant toute mesure). Série rope_s1 : $HOURS h de
-# générations sur les extraits « lire loin » de la sélection, puis la note finale sur les 281 extraits tenus à part ;
+# CMA-ES sur les extraits « lire loin » de la sélection, le choix sur d'autres extraits de la sélection, puis la note
+# finale sur les 281 extraits tenus à part ;
 # puis les 518 énoncés de plus de 1 792 tokens du banc « bogues » (le génome ne sert qu'à eux : en dessous, les tables
 # d'origine), réponse gloutonne, --max_new 512 (corps de 491 tokens au plus) : le meilleur génome, l'expert tel quel,
 # l'expert qui ne lit que leurs $WINDOW derniers tokens ; puis bilan.py (verdicts de choix.txt). Attend une carte
 # libre (< 1500 Mo à deux relevés espacés d'une minute). $FIN (hhmm : aujourd'hui, ou demain si l'heure est passée)
-# est l'heure où la carte doit être rendue : la série ne démarre que si tout tient avant (note finale : 20 min comptées,
+# est l'heure où la carte doit être rendue : la série ne démarre que si tout tient avant (choix et note finale : 30 min,
 # passes « bogues » : $PASS min chacune) ; une passe ne démarre que s'il reste $PASS min. Rien n'est lancé si une série
-# rope_s1 existe déjà (son journal .jsonl). Journal : out/nuit/etude60.log.
-#     HOURS=2.5 FIN=0100 WINDOW=1792 bash docs/etudes/scripts/60/lancer.sh      (FIN obligatoire)
+# rope_s1 existe déjà (son journal .jsonl). $DEBUT (hhmm, facultatif) : rien ne démarre avant cette heure (la carte
+# peut sembler libre avant d'être rendue). Journal : out/nuit/etude60.log.
+#     DEBUT=2030 FIN=0630 HOURS=2.5 WINDOW=1792 bash docs/etudes/scripts/60/lancer.sh      (FIN obligatoire)
 ROOT=/data/projets/perso/minimind
 LOG=$ROOT/out/nuit/etude60.log
 FICHE=../out/experts/fiche_250m_code.json
@@ -26,7 +28,7 @@ say() { echo "$(date '+%H:%M:%S') $*" >> $LOG; }
 used() { nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1; }
 END=$(date -d "${FIN:0:2}:${FIN:2:2}" +%s) || exit 1
 [ $END -le $(date +%s) ] && END=$(( END + 86400 ))  # FIN déjà passée aujourd'hui : demain
-LAST=$(( END - $(awk -v h=$HOURS -v p=$PASS 'BEGIN { print int(h * 3600) + 20 * 60 + 3 * p * 60 }') ))  # dernier départ de la série
+LAST=$(( END - $(awk -v h=$HOURS -v p=$PASS 'BEGIN { print int(h * 3600) + 30 * 60 + 3 * p * 60 }') ))  # dernier départ de la série
 mlflow_ok() {
   timeout 120 ../.venv/bin/python -I -c "
 import mlflow, os
@@ -48,6 +50,11 @@ bogues() {  # nom de la passe, puis options de verifier.py
   say "fin $name (code $?)"
 }
 [ -e ../out/evolution/rope_s1.jsonl ] && { say "une série rope_s1 existe déjà : rien n'est lancé"; exit 1; }
+if [ -n "$DEBUT" ]; then
+  BEGIN=$(date -d "${DEBUT:0:2}:${DEBUT:2:2}" +%s) || exit 1
+  [ $BEGIN -gt $(date +%s) ] && say "attente de $DEBUT : la carte n'est pas encore rendue"
+  while [ $(date +%s) -lt $BEGIN ]; do sleep 60; done
+fi
 say "attente d'une carte libre (dernier départ de la série : $(date -d @$LAST '+%d/%m %H h %M'), carte rendue à $(date -d @$END '+%d/%m %H h %M'))"
 while :; do
   [ $(date +%s) -gt $LAST ] && { say "carte pas libre à temps : rien n'est lancé"; exit 1; }

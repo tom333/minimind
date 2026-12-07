@@ -76,3 +76,26 @@ coup de l'étude 59) : lecture sans verdict de la sélection, comme docs/etudes/
 élites choisies ensemble à une génération, corrélation entre leur gain sur le lot qui les a choisies et leur gain sur
 le lot suivant, centrés dans la cohorte ; générations 0 à 2, puis 3 et suivantes ; test par permutation (bilan.py :
 selection). Proche de 0 : la sélection ne voit plus de différence entre génomes et tire au sort.
+
+Ajout du 07 décembre 2026 à 19:11:06, avant tout calcul sur la carte : la méthode change. Après lecture de la littérature
+sur l'optimisation bruitée (stratégies d'évolution, Such et al. 2017, irace, UH-CMA-ES, Akiba et al. 2024, LongRoPE et
+LongRoPE2), l'utilisateur choisit CMA-ES (« on passe sur CMA-ES », 7 décembre). Ce qui remplace la partie « Ce qui
+évolue » plus haut ; règle d'emploi, verdicts V1 à V4, lectures et extraits écartés inchangés.
+- Algorithme : CMA-ES (μ/μ_w, λ), réglages par défaut du tutoriel de Hansen (2016), écrit dans trainer/genes_rope.py
+  (classe CMA, vérifiée sur la sphère, l'ellipsoïde tournée et Rosenbrock ; pas de nouvelle dépendance). λ = 16
+  génomes par génération (4 + ⌊3 ln 65⌋), μ = 8 ; pas de départ σ = 0,1 ; graine 0.
+- Coordonnées : x_0 = ln λ_0, x_i = ln λ_i − ln λ_(i−1), x_64 = ln(température) ; ln λ_i = |x_0| + … + |x_i| borné à
+  ln 64, température bornée à [0,7 ; 1,5] : tout point donne des facteurs ≥ 1 et croissants ; hors des bornes, la note
+  reçoit le carré de l'écart.
+- Note : perte moyenne sur les noms lus loin de 24 extraits de la sélection, les mêmes pour toute la série (comme le
+  jeu fixe d'Akiba et al. et les textes fixes de LongRoPE ; tirés avec la graine 0). Départ : identité, PI, NTK et
+  YaRN ×4 notés sur ces extraits ; la moyenne de CMA-ES part du meilleur.
+- Choix du génome retenu : les 8 meilleurs génomes distincts notés pendant la série et la moyenne finale de CMA-ES
+  relisent 96 autres extraits de la sélection (disjoints des 24) ; le plus bas sur ces 96 est retenu (comme Such et
+  al., qui rejouent les meilleurs avant de désigner l'élite).
+- Durée : 2,5 h de générations (--hours 2.5), puis le choix et la note finale ; lancement entre 20 h 30 et 6 h 30
+  (carte libre d'après l'utilisateur), pas avant la fin de la veille de LocalAI.
+- La vérification ajoutée plus haut (élites d'un lot à l'autre) n'a plus d'objet : les extraits de recherche ne
+  changent pas. Elle devient : corrélation de rang entre la perte des candidats sur les 24 extraits de recherche et sur
+  les 96 de validation, test par permutation (bilan.py : selection). Proche de 0 : la recherche départage des génomes
+  que des extraits neufs ne départagent pas.
