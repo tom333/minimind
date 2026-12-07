@@ -113,6 +113,29 @@ d'environ ±7 sur 600 :
 - La fusion égale l'expert (tous les écarts sous 1,3 écart type) ; tous deux restent loin des généralistes publics,
   ce qui est attendu d'un expert du code de 250M.
 
+## 3. Vers l'analyse de données : DS-1000
+
+DS-1000 (Lai et al. 2022, questions Stack Overflow avec leurs tests ; 439 problèmes pandas et numpy dont la solution
+de référence passe dans notre bac à sable), réponse gloutonne et 10 tirages par modèle, 256 tokens (plus haut =
+mieux ; aucun repère public mesuré à notre taille, l'article rapporte des scores à deux chiffres pour Codex, de
+plusieurs milliards de paramètres) :
+
+| Modèle | glouton juste | plafond 11 (un candidat juste) | tirage juste (pass@1 estimé) |
+|---|---|---|---|
+| Expert | 0 | 0 | 0,00 % |
+| Fusion | 0 | 1 | 0,02 % |
+| Corriger 2 | 0 | 1 | 0,02 % |
+
+- Plancher pour les trois modèles : DS-1000 ne départage rien à cette taille. Le modèle ne suit pas le format : il
+  recopie l'en-tête du problème (imports, données d'exemple) ou écrit une petite fonction, sans jamais remplir la
+  variable `result` qu'attend le test. L'écart est d'abord de format, puis de capacité. C'est le repère de départ
+  de l'analyse de données réelle ; la niche de tâches data générées par programme (`corpus/donnees.py`, 4 000 tâches
+  au format `def nom(df):`) est la marche intermédiaire.
+- L'écriture a pris 30 minutes de carte par modèle : énoncés longs (375 tokens en médiane, jusqu'à 2 125), et lots
+  réduits par la mémoire des scores d'attention (section 4). La lecture du banc « module » et l'étalonnage de la
+  niche data, prévus ensuite, n'ont pas démarré avant 15 h 45 (la carte sert à un autre projet après 17 h) : ils
+  passent à la prochaine session.
+
 ## 4. Un fichier complet, et lire loin
 
 Le même jour, l'utilisateur précise encore : « Le modèle doit pouvoir travailler sur un fichier complet. Là, on ne
@@ -159,3 +182,41 @@ les constructions finales, dont un qui touchait des tâches déjà construites :
 (`evolution.write`) garde au contraire les scores en float32 : à 8 192 tokens, environ 2,1 Go par couche et par
 séquence, donc une séquence à la fois. Au-delà de 8 192 tokens, il faudra faire passer l'écriture par le même calcul
 (un changement de code, sans réentraînement).
+
+*Écriture par lots sans la matrice des scores* (fait le jour même, avec l'accord de l'utilisateur : « go »). Le
+chemin d'attention de l'écriture passe désormais par `scaled_dot_product_attention`, avec les mêmes masques ; le lot
+est borné en tokens (lot × (énoncé + écriture)) et non plus en paires (DS-1000 : 49 séquences par lot à 734 tokens
+au lieu de 11, 20 au lieu d'une à 2 125). Contrôles sur le processeur, en float32 : cache réservé égal au cache
+ordinaire à 10⁻⁵ près, suite de tests entière (116 réussis), et l'expert écrit le même texte qu'avant sur 8 énoncés
+DS-1000 et « bogues » de 85 à 2 400 tokens (8 sur 8). Le gain de vitesse sur la carte n'est pas encore mesuré ; la
+passe DS-1000 de cette fiche s'est faite entièrement avec l'ancien chemin.
+
+## Conclusion
+
+- **Croiser les acquis rattrape la meilleure lignée sans la dépasser.** La fusion évolutive des huit lignées (fiche
+  50) double presque la réussite de l'ancêtre (27,9 % contre 14,6 % sur 1 024 problèmes tenus à part) et bat
+  l'expert sur le banc maison (V2 : 94 contre 73, p = 0,024), mais ne fait pas mieux que la lignée corriger 2 seule
+  (V1 : 94 contre 100, p = 0,52). Le palier est atteint dès la troisième génération : avec ces acquis, la
+  recombinaison n'apporte pas de capacité nouvelle, elle compose un généraliste.
+- **Le coût sur les exercices grandit** : MBPP+ glouton 26 contre 40 pour l'expert (p = 0,016), le plus bas de tous
+  les modèles ; la garde fixée d'avance (« premier » à 11, bancs réunis) reste dans le bruit (p = 0,18).
+- **L'analyse de données réelle part de zéro** : DS-1000 à 0 pour les trois modèles, faute d'abord de suivre le
+  format.
+- **Terrains prêts pour la suite** (accord de l'utilisateur : fichier complet, contexte suffisant, évolution seule) :
+  corriger un bogue dans un fichier complet (1 442 tâches de banc, 827 de niche, dont 202 et 107 avec le bogue à plus
+  de 2 048 tokens de la fin), « lire loin » (600 et 281 extraits de 8 192 tokens), bancs nettoyés du code déjà vu à
+  l'entraînement, et écriture par lots sans la matrice des scores.
+
+**Limites.** Une seule fusion (une graine, 14 générations) ; acquis des seules lignées de la fiche 50 ; le banc
+maison et les bancs publics sont écrits avec 11 candidats ; DS-1000 en plancher ne compare rien ; les contrôles
+sur le code déjà vu ne voient que les copies exactes (pas les copies retouchées) ; la vitesse de la nouvelle
+écriture n'est pas mesurée sur la carte.
+
+**Reproduire.** Depuis `trainer/` : `bash ../docs/etudes/scripts/59/lancer.sh` (fusion 3,7 h puis mesures, RTX 3060),
+`bash ../docs/etudes/scripts/59/lancer_ds1000.sh` ; puis, depuis la racine, `python docs/etudes/scripts/59/controle_niches.py`.
+Terrains : `python -m corpus.bogues banc` et `taches`, `python -m corpus.lire_loin --files 80-89 --count 300` et
+`--files 0-79 --count 600`, puis `python docs/etudes/scripts/59/deja_vus.py --filtrer`. Règles écrites avant les
+mesures : `docs/etudes/scripts/59/choix.txt`. Sorties : `out/evolution/fusion_s1*`, `out/evals/fusion_bilan.json`,
+`fusion_controle_niches.json`, `ds1000_<modèle>.json`, `bench_fusion_s1.json`, `out/analyses/59/deja_vus.json` ;
+MLflow : expérience `minimind-evolution`, runs `fusion_s1`, `verifier_<banc>_fusion`, `fusion_bilan`,
+`fusion_controle_niches`, `ds1000_<modèle>`, `deja_vus`.
