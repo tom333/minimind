@@ -233,4 +233,4 @@ class Attention(nn.Module):
                 mask += ((1.0 - attention_mask[:, None, None, :]) * -1e9).to(q.dtype)
             mask = mask.repeat(1, 1, self.n_rep, 1)  # une ligne par tête Q du groupe, dans l'ordre de q
         output = F.scaled_dot_product_attention(q, keys, values, attn_mask=mask, dropout_p=self.dropout if self.training else 0.0)
-        return output.view(bsz, self.n_local_heads, seq_len, self.head_dim).transpose(1, 2).reshape(bsz, seq_len, -1)
+        return output.reshape(bsz, self.n_local_heads, seq_len, self.head_dim).transpose(1, 2).reshape(bsz, seq_len, -1)

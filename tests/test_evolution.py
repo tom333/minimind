@@ -88,6 +88,33 @@ def test_cache_reserve_meme_calcul_que_le_cache_ordinaire():
             nxt = nxt + 1
 
 
+
+def test_cache_reserve_sortie_non_contigue(monkeypatch):
+    """Sur la carte, scaled_dot_product_attention peut rendre sa sortie rangée autrement en mémoire (noyau « efficace » :
+    [lot, tokens, têtes, dim] derrière la forme [lot, têtes, tokens, dim]) : le cache réservé doit donner le même calcul
+    (panne de la nuit du 7 au 8 décembre : `.view` refusé sur la carte, jamais vu sur le processeur)."""
+    import model.attention as attention
+
+    sdpa = attention.F.scaled_dot_product_attention
+
+    def strided(*args, **kwargs):
+        return sdpa(*args, **kwargs).transpose(1, 2).contiguous().transpose(1, 2)  # mêmes valeurs, autre rangement
+
+    model = tiny()
+    assert model.config.num_attention_heads > model.config.num_key_value_heads  # têtes Q groupées : le cas fautif
+    x = torch.tensor([[0, 0, 5, 6, 7], [1, 2, 3, 4, 5]])
+    mask = (torch.arange(5) >= torch.tensor([[2], [0]])).long()
+    static = [StaticKV(5 + 1) for _ in model.model.layers]
+    with torch.no_grad():
+        a = model(x, attention_mask=mask, use_cache=True)
+        monkeypatch.setattr(attention.F, "scaled_dot_product_attention", strided)
+        b = model(x, attention_mask=mask, past_key_values=static, use_cache=True)
+        assert torch.allclose(a.logits, b.logits, atol=1e-5)
+        mask = torch.cat([mask, mask.new_ones(2, 1)], -1)
+        a = model(torch.tensor([[11], [12]]), attention_mask=mask, past_key_values=a.past_key_values, use_cache=True)
+        b = model(torch.tensor([[11], [12]]), attention_mask=mask, past_key_values=static, use_cache=True)
+        assert torch.allclose(a.logits, b.logits, atol=1e-5)
+
 def test_ecriture_par_lots_comme_une_a_une(tok, monkeypatch):
     """Écrire par lots (remplissage à gauche, cache réservé) donne exactement le texte de la génération ordinaire, un
     énoncé à la fois (float32)."""
