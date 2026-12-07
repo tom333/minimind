@@ -66,3 +66,11 @@ def test_probe_finds_own_and_integration_tests():
 def test_pick_reads_windows_line_endings():
     f = pick(MODULE.replace("\n", "\r\n"))
     assert f["name"] == "shout" and "\r" not in f["source"]
+
+
+def test_docstring_mal_indente_sans_exemple():
+    """Un fichier entier (banc « bogues ») peut contenir un docstring que doctest refuse (indentation incohérente) :
+    pas d'exemple tiré de doctest, les autres formes restent lues (panne du 8 décembre)."""
+    text = 'def f(x):\n    """\n    >>> f(1)\n  2\n    """\n    return x + 1\n\n\ndef g(y):\n    """\n    g(2) => 3\n    """\n'
+    assert examples(text, "f") == []
+    assert examples(text, "g") == ["assert _eq(g(2), 3)"]

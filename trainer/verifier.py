@@ -71,7 +71,11 @@ def examples(prompt, entry):
         return all(n.id in allowed for n in ast.walk(tree) if isinstance(n, ast.Name))
 
     pairs = []
-    for e in doctest.DocTestParser().get_examples(prompt):
+    try:
+        found = doctest.DocTestParser().get_examples(prompt)
+    except ValueError:  # docstring mal indenté (fichier entier du banc « bogues ») : pas d'exemple doctest lisible
+        found = []
+    for e in found:
         want = "\n".join(
             line
             for line in e.want.split("\n")
