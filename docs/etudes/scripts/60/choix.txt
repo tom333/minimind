@@ -1,0 +1,72 @@
+Étude 60 — gènes de RoPE : l'expert code lit-il au-delà de ses 2 048 tokens d'entraînement, sans réentraînement ?
+Règles écrites le 07 décembre 2026 à 17:38:39, avant tout calcul de cette étude sur la carte.
+
+Accord : « 1 oui / 2 à terme, il faut beaucoup plus / 3 go / et on garde l'apprentissage sur ses réussites » (7 décembre :
+contexte de 8 192 tokens d'abord, bien plus ensuite, par des gènes de RoPE à la manière de LongRoPE, sans réentraînement
+classique) ; « go » (7 décembre, vers 16 h 30) pour l'ordre : une session de 4 h au plus sur les gènes de RoPE seuls,
+sélection sur « lire loin », mesures sur « lire loin » et les bogues longs face à l'expert tel quel et à YaRN, verdicts
+écrits d'avance. But rappelé par l'utilisateur : travailler sur un fichier complet, plusieurs fichiers pour corriger un
+bogue.
+
+Ce qui a été vu avant ce fichier (essais à blanc sur processeur, pour vérifier que le code va au bout)
+- trainer/genes_rope.py : 2 générations, population 5, 1 extrait de la sélection par génération, puis la note finale sur
+  les 2 premiers extraits du banc « lire loin » (dataset/bancs/lire_loin.jsonl, lignes 1 et 2). Pertes lues sur les noms
+  lus loin, en nats par token, moyenne des 2 extraits : fenêtre courte 2,05 ; identité 1,89 ; PI 4,84 ; NTK 1,60 ;
+  YaRN 0,70. Ces 2 extraits sont écartés des verdicts (bilan.py : SEEN = 2) : V1 et V2 portent sur les 279 autres.
+- trainer/verifier.py : 3 énoncés longs du banc « bogues », --max_new 64 (réponses coupées avant la fin du corps), avec
+  YaRN puis avec la fenêtre : 0 juste sur 3. Rien n'en est tiré ; ces tâches restent dans la mesure.
+
+Ce qui évolue (trainer/genes_rope.py) : les tables cos/sin du modèle, aucun poids.
+- Génome : 64 facteurs λ_i dans [1, 64], un par paire de dimensions des têtes (128 dimensions, base 10⁶) : à la
+  position n, la paire i tourne de n·θ_i/λ_i ; facteurs rangés par ordre croissant (les paires lentes sont les plus
+  ralenties). Une température dans [0,7 ; 1,5] qui multiplie cos et sin (les scores d'attention par son carré).
+- Départ, population 32 : identité, PI ×4, NTK ×4, YaRN ×4 (rampe de model/rope.py, température 0,1·ln 4 + 1 = 1,139),
+  puis 28 mutants de PI, NTK et YaRN tour à tour.
+- Jugement : à chaque génération, un lot neuf de 12 extraits tirés parmi les 600 de la sélection
+  (dataset/code/voir/lire_loin.jsonl, fichiers 0-79, disjoints du banc) ; chaque génome lit [BOS] et les 8 191 tokens
+  qui précèdent le dernier ; perte sur les noms lus loin (noms écrits dans les 1 024 derniers tokens, vus plus haut que
+  les 2 048 derniers et nulle part dans cette fenêtre). Référence du lot : l'expert tel quel sur ses 2 048 dernières
+  positions. Gain d'un génome = perte de la référence − la sienne, moyenne sur les extraits ; forme = moyenne de ses gains
+  sur les lots lus.
+- Sélection : 8 élites passent telles quelles et sont rejugées ; 24 enfants de deux parents tirés dans le meilleur quart
+  (croisement uniforme, mutation log-normale σ = 0,1 sur chaque facteur et sur la température, puis bornes et
+  rangement). Le meilleur = la mieux formée des élites jugées sur deux lots au moins (fusion.py:proven_first).
+- Réglages : ceux par défaut de genes_rope.py, avec --device cuda --dtype bfloat16 --hours 2.5 --name rope_s1, graine 0.
+  Génome retenu : le meilleur de la dernière génération (out/evolution/rope_s1_meilleur.json).
+
+Règle d'emploi, fixée ici : les tables du génome ne servent qu'aux textes plus longs que la fenêtre d'entraînement ; pour
+le banc « bogues », aux énoncés de plus de 1 792 tokens (518 tâches sur 1 442) ; en dessous, les tables d'origine
+(comme les facteurs « courts » et « longs » de Phi-3). Les tâches courtes et les bancs publics (énoncés courts) ne
+changent donc pas : ils ne sont pas rejoués, l'expert garde ses résultats.
+
+Écarts à LongRoPE (Ding et al. 2024), dits ici : la température est un gène (LongRoPE garde celle du schéma) ; pas de
+positions gardées (le n̂ de LongRoPE : sans elles, les tables ne dépendent que de l'écart entre deux positions et
+l'écriture par lots complétée à gauche reste juste ; le BOS, en position 0, a de toute façon un angle nul) ; sélection
+sur les noms lus loin, pas sur la perplexité de tout le texte ; un lot neuf à chaque génération, élites rejugées
+(LongRoPE : quelques textes fixes) ; facteurs de 1 à 64 (LongRoPE : jusqu'à 1,25 fois l'allongement) ; tous les gènes
+mutent et l'ordre croissant est obtenu en rangeant les facteurs (LongRoPE écarte les candidats qui ne le respectent
+pas) ; population 32 (LongRoPE : 64) ; pas de réglage fin ensuite ; pas de second jeu de facteurs pour les textes
+courts (la règle d'emploi garde les tables d'origine).
+
+Mesures et verdicts. Test du signe bilatéral sur les cas discordants ; « oui » = gagnés > perdus et p < 0,05.
+V1 (principal) : sur les 279 extraits « lire loin » tenus à part (fichiers 80-89), le meilleur génome, lisant 8 192
+   positions, a une perte sur les noms lus loin plus basse que l'expert tel quel sur ses 2 048 dernières positions.
+   « oui » = le modèle tire profit du contexte lointain.
+V2 : mêmes extraits, le meilleur contre YaRN ×4 (8 192 positions). « oui » = la sélection apporte plus qu'un schéma connu.
+V3 : banc « bogues », les 518 énoncés de plus de 1 792 tokens, réponse gloutonne (--max_new 512, bfloat16, --batch 64),
+   tâche entièrement juste (tests cachés) : le meilleur génome contre l'expert tel quel (tables d'origine, énoncé
+   entier). « oui » = le génome améliore l'expert sur les fichiers longs.
+V4 : mêmes tâches, le meilleur contre l'expert qui ne lit que les 1 792 derniers tokens de l'énoncé (--window 1792 ; les
+   programmes notés gardent l'énoncé entier). « oui » = lire tout le fichier aide à corriger le bogue.
+
+Lectures sans verdict : pertes moyennes de toutes les conditions (fenêtre courte, identité, PI, NTK, YaRN, meilleur)
+sur les noms lus loin et sur les 1 024 derniers tokens ; chaque schéma contre la fenêtre courte ; le meilleur contre la
+fenêtre courte sur les 1 024 derniers tokens (la lecture longue ne doit pas abîmer la prédiction ordinaire) ; les 202
+tâches « bogues » dont la fonction boguée commence à plus de 2 048 tokens de la fin de l'énoncé ; l'expert tel quel
+contre la fenêtre ; la trajectoire de la sélection (gain du meilleur d'avant sur chaque lot neuf, sans biais de
+sélection).
+
+Toutes les conditions sont rapportées. Si une passe manque (carte reprise, veille de LocalAI, MLflow injoignable), elle
+est dite manquante et son verdict n'est pas rendu ; aucune passe n'est relancée avec d'autres réglages sans le dire.
+Coût prévu : 2,5 h de générations + 10 à 20 min de note finale + 3 passes « bogues » de 15 à 25 min, soit 3 h 15 à
+4 h de carte ; un seul lancement (docs/etudes/scripts/60/lancer.sh), à l'heure que donnera l'utilisateur.

@@ -19,6 +19,14 @@ Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
         python verifier.py mbpp --k 10 --batch 96 --weights ../out/evolution/niches_s1_temoin7_1024.pth …
                                                           (une lignée de la fiche 50 écrit à la place de l'expert,
                                                            réponse gloutonne comprise)
+        python verifier.py bogues --k 0 --batch 96 --max_new 512 --rope ../out/evolution/rope_s1_meilleur.json …
+                                                          (tables RoPE d'un génome de trainer/genes_rope.py, ou d'un
+                                                           schéma connu : identite, pi, ntk, yarn ; réponse gloutonne
+                                                           comprise ; avec --min_tokens 1793 à l'étude 60)
+        python verifier.py bogues --k 0 --batch 96 --max_new 512 --min_tokens 1793 --window 1792 …
+                                                          (énoncés de plus de 1 792 tokens seulement, dont le modèle ne
+                                                           lit que les 1 792 derniers ; les programmes notés gardent
+                                                           l'énoncé entier)
 """
 
 import argparse
@@ -141,6 +149,15 @@ def context(p, j):
     return p["contexts"][j] if "contexts" in p else ""
 
 
+def last_tokens(tok, text, window):
+    """Ce que lit un modèle à fenêtre bornée : les `window` derniers tokens du texte (sans BOS), ou le texte entier s'il
+    est plus court ou si `window` vaut 0."""
+    if not window:
+        return text
+    ids = tok(text, add_special_tokens=False).input_ids
+    return tok.decode(ids[-window:]) if len(ids) > window else text
+
+
 if __name__ == "__main__":
     from trainer.reecriture import load_expert, load_jsonl, practice
 
@@ -166,14 +183,29 @@ if __name__ == "__main__":
     parser.add_argument("--index_size", type=int, default=0, help="--retrieve : ne garder que ce nombre de fonctions de l'index, tirées au hasard (graine 0) ; 0 : toutes")
     parser.add_argument("--weights", default="", help="poids chargés à la place de l'expert (une lignée de la fiche 50) ; leur réponse gloutonne est écrite ici, avec les tirages")
     parser.add_argument("--seed", type=int, default=0, help="--batch : graine des tirages (une autre graine donne d'autres tirages des mêmes énoncés)")
+    parser.add_argument("--rope", default="", help="tables RoPE à la place de celles de l'expert : génome écrit par trainer/genes_rope.py (.json) ou schéma connu (identite, pi, ntk, yarn : allongement ×4), pour tous les problèmes : avec --min_tokens 1793, les seuls énoncés longs (étude 60) ; réponse gloutonne réécrite")
+    parser.add_argument("--min_tokens", type=int, default=0, help="seulement les problèmes dont l'énoncé a au moins ce nombre de tokens (sans BOS) ; 0 : tous")
+    parser.add_argument("--window", type=int, default=0, help="le modèle ne lit que les --window derniers tokens de son texte (énoncé, et fonctions de --retrieve) ; les programmes notés gardent l'énoncé entier ; réponse gloutonne réécrite ; 0 : tout")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
-    if (args.bench in ("corpus", "modules", "bogues") or args.retrieve or args.weights) and not args.batch:
-        parser.error("corpus, modules, bogues, --retrieve, --weights : --batch obligatoire")
+    if (args.bench in ("corpus", "modules", "bogues") or args.retrieve or args.weights or args.rope or args.window) and not args.batch:
+        parser.error("corpus, modules, bogues, --retrieve, --weights, --rope, --window : --batch obligatoire")
     if args.query == "reference" and args.bench != "corpus":
         parser.error("--query reference : banc maison seulement")
     start = time.time()
     model, tok = load_expert(args.device, args.weights) if args.weights else load_expert(args.device)
+    if args.rope:  # tables RoPE d'un génome (trainer/genes_rope.py) ou d'un schéma connu, à la place de celles de l'expert
+        from trainer.genes_rope import install, load_genome
+
+        install(model, load_genome(args.rope, model))
+
+    def written(prompts, temperature=0.0):
+        """Écriture par lots (evolution.write) de ce que lit le modèle : chaque texte réduit à ses --window derniers
+        tokens."""
+        from trainer.evolution import write
+
+        return write(model, tok, [last_tokens(tok, p, args.window) for p in prompts], args.max_new, args.device, args.batch, getattr(torch, args.dtype), temperature)
+
     if (
         args.bench == "humaneval"
     ):  # réponses gloutonnes déjà écrites par le même expert, sur la même carte
@@ -224,8 +256,10 @@ if __name__ == "__main__":
                         "greedy": b["completion"],
                     }
                 )
+    if args.min_tokens:  # énoncés longs seulement
+        probs = [p for p in probs if len(tok(p["prompt"], add_special_tokens=False).input_ids) >= args.min_tokens]
     probs = probs[: args.limit] if args.limit else probs
-    if args.weights:  # les réponses gloutonnes déjà écrites sont celles de l'expert : celles de ces poids sont écrites ici
+    if args.weights or args.rope or args.window:  # les réponses gloutonnes déjà écrites sont celles de l'expert tel quel : celles-ci sont écrites ici
         for p in probs:
             p["greedy"] = None
     drafted, drafting = 0, 0.0  # --query brouillon : brouillons écrits ici, et leurs minutes de carte
@@ -241,11 +275,9 @@ if __name__ == "__main__":
         entries = [p["entry"] or re.findall(r"^def (\w+)\(", p["prompt"], re.M)[-1] for p in probs]
         queries = [e + " " + p["head"] + p["prompt"] for e, p in zip(entries, probs)]
         if args.query == "brouillon":  # la réponse gloutonne ordinaire, écrite d'abord sans contexte, complète la requête
-            from trainer.evolution import write
-
             began = time.time()
             drafts = [p for p in probs if p["greedy"] is None]
-            for p, text in zip(drafts, write(model, tok, [p["prompt"] for p in drafts], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
+            for p, text in zip(drafts, written([p["prompt"] for p in drafts])):
                 p["greedy"] = text
             drafted, drafting = len(drafts), (time.time() - began) / 60
             queries = [q + "\n" + p["greedy"] for q, p in zip(queries, probs)]
@@ -276,15 +308,13 @@ if __name__ == "__main__":
         tags = {"git_commit": git_commit(), "fichiers": os.path.relpath(out_path, ROOT)}
         mlflow = tracker(args.mlflow_experiment, name, vars(args), tags)
     if args.batch:
-        from trainer.evolution import write
-
         began = time.time()
         missing = [p for p in probs if p["greedy"] is None]
-        for p, text in zip(missing, write(model, tok, [context(p, 0) + p["prompt"] for p in missing], args.max_new, args.device, args.batch, getattr(torch, args.dtype))):
+        for p, text in zip(missing, written([context(p, 0) + p["prompt"] for p in missing])):
             p["greedy"] = text
         torch.manual_seed(args.seed)
         prompts = [context(p, 1 + d) + p["prompt"] for p in probs for d in range(args.k)]
-        drawn = write(model, tok, prompts, args.max_new, args.device, args.batch, getattr(torch, args.dtype), 0.8)
+        drawn = written(prompts, 0.8)
         writing = (time.time() - began) / 60 + drafting  # carte seule : ni chargement, ni index
         print(f"écriture : {writing:.2f} min pour {len(missing) + drafted} réponses gloutonnes et {len(prompts)} tirages", flush=True)
         if mlflow:
