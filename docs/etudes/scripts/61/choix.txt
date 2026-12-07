@@ -37,5 +37,57 @@ Mesures de l'étape 1, fusion contre expert, test du signe bilatéral sur les ca
   Limite : 100 problèmes et 200 tâches donnent peu de cas discordants ; « pas de recul significatif » ne prouve pas
   l'égalité.
 
-3. Fusion jugée sur les bogues : conception à fixer avec l'utilisateur avant tout calcul, par un ajout daté à ce
-fichier.
+3. Fusion jugée sur les bogues (ajout du 7 décembre 2026 à 21:42:18, avant tout calcul de l'étude 61 sur la carte)
+Accord de l'utilisateur (vers 21 h) : « A et oui pour les 2 » : (a) pendant la recherche, la note est la lecture des
+jetons de décision (rien n'est écrit) et la vraie réussite ne départage que les finalistes ; oui aux gènes RoPE de
+l'étude 60 pour les énoncés longs, s'ils sont validés ; oui au diagnostic de complémentarité avant la recherche.
+Écart à la méthode d'Akiba et al. : leur note de recherche est la réussite (1 069 exemples) ; ici, pendant la recherche,
+c'est la perte des jetons de décision.
+
+3.1 Tâches de sélection : niche « bogues » (dataset/code/voir/taches_bogues.jsonl, 827 tâches, fichiers d'entraînement
+    0-79), moins les 129 dont la fonction (même corps, 3 lignes au moins) a servi aux tâches des niches des lignées
+    (dataset/code/voir/fonctions.jsonl) : les lignées ont pu les apprendre ; reste 698. Mesure finale : banc « bogues »
+    (dataset/bancs/bogues.jsonl, 1 442 tâches, fichiers 80-239 jamais lus).
+3.2 Jetons de décision (trainer/fusion_bogues.py:decisions) : la réponse juste et la même réponse avec le bogue du
+    fichier, tokenisées chacune seule ; du premier jeton où elles diffèrent jusqu'à leur fin commune (un jeton au
+    moins) ; en marche 2, aussi les jetons du nom de la fonction (trouver la coupable). Lecture forcée : [BOS], l'énoncé,
+    la réponse juste. « Décisions justes » : à chacun de ces jetons, le jeton juste est le plus probable.
+3.3 Énoncés de plus de 1 792 tokens : génome RoPE de l'étude 60 (out/evolution/rope_s1_meilleur.json) si son verdict V1
+    est oui et si V4 ne montre pas de recul (p < 0,05 avec plus de pertes) ; sinon le modèle ne lit que les 1 792
+    derniers tokens de l'énoncé (docs/etudes/scripts/61/lecture_longue.py ; même lecture au diagnostic, à la recherche
+    et aux mesures).
+3.4 Diagnostic (cette nuit après l'étape 1, carte, 20 min environ ; docs/etudes/scripts/61/lancer.sh) : 12 modèles
+    lisent les 698 tâches : l'ancêtre (l'expert), chaque lignée seule, la moyenne et la somme des acquis, la fusion de
+    l'étude 59. Complémentarité : part des tâches où le point de départ (règle 2) n'a pas toutes ses décisions justes et
+    où un autre modèle (la somme exceptée : repère cassé) les a toutes. GO si cette part atteint 5 % : en dessous, même
+    en captant un tiers de la marge comme la fusion de l'étude 59 (27,9 % contre 26,9 % pour la meilleure lignée et
+    29,6 % pour le meilleur spécialiste de chaque tâche réuni), le gain resterait sous ce que le banc peut détecter
+    (environ 2 points sur 1 442 tâches) ; ordre de grandeur, les deux échelles diffèrent. NO-GO : pas de recherche,
+    l'étude s'arrête au diagnostic. Règle 2 reportée : la complémentarité est lue pour les deux points de départ
+    possibles et la décision attend.
+    Lectures sans verdict : marges et pertes par modèle, par marche et par longueur ; qui répare quoi ; fidélité (deux
+    moitiés) ; après coup, par type de correction.
+3.5 Recherche (session suivante ; code à venir ; tout détail changé avant le calcul fait l'objet d'un ajout daté) :
+    CMA-ES (trainer/genes_rope.py:CMA), génome des 8 acquis × 19 groupes de couches (152 coefficients), moyenne de
+    départ = génome du point de départ (celui de la fusion de l'étude 59 si elle est adoptée, 0 sinon), σ0 = 0,15,
+    λ = 19, μ = 9, graine 0 ; note = perte moyenne des jetons de décision (nats, plus bas = mieux) sur un jeu fixe ;
+    4 h de générations. Partage par fonction (les deux marches d'une fonction du même côté), random.Random(0) :
+    validation 200 tâches au moins, recherche 120 au moins, le reste inutilisé.
+    Validation : les 8 meilleurs génomes distincts et la moyenne finale écrivent leur réponse gloutonne sur les tâches
+    de validation (tests cachés, bac à sable) ; retenu = le plus de tâches réussies (à égalité, la perte de décision la
+    plus basse en validation). Contrôle sans verdict : rangs de la note de recherche contre rangs de la réussite en
+    validation (Spearman, permutation).
+    Biais à surveiller (vu par l'essai à blanc sur 4 tâches) : une note par la perte peut récompenser une préférence
+    pour les jetons fréquents (« == » plutôt que « != ») au lieu d'une lecture du bogue. Si le diagnostic le montre,
+    la note devient une moyenne par type de correction, après accord de l'utilisateur et par un ajout daté, avant la
+    recherche.
+3.6 Mesures et verdicts (banc « bogues », réponse gloutonne, tests cachés ; énoncés longs selon 3.3 ; test du signe
+    bilatéral sur les tâches discordantes, p < 0,05) :
+    V1 « la fusion 61 corrige plus de bogues que le point de départ » ;
+    V2 « la fusion 61 corrige plus de bogues que le meilleur spécialiste seul » (la lignée à la plus basse perte de
+    décision moyenne au diagnostic) : le « 1 + 1 > 2 ».
+    Gardes fixées d'avance, fusion 61 contre point de départ : banc « modules » (100 problèmes) et MBPP+ avec
+    HumanEval+ réunis, « premier » à 11 ; recul = p < 0,05 avec plus de pertes. Bancs standards (eval_bench.py) au
+    jalon. Repère dans chaque tableau : l'expert.
+    Adoption (règle générale du point 1) : la fusion 61 devient le point de départ si V1 est oui sans recul sur les
+    gardes.
