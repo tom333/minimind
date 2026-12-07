@@ -1,6 +1,6 @@
 """Étude 59 : étalonnage de la niche « analyse de données » (corpus/donnees.py) : l'expert, ou d'autres poids, écrit
 sa réponse gloutonne et 4 tirages sur les DONNEES_N premières tâches ; part des tâches entièrement réussies (tous les
-tests cachés), par domaine. Sans verdict (choix.txt) : une niche n'apprend de ses succès que s'il y en a.
+tests cachés), par domaine, et les notes de chaque tâche (comparaisons appariées). Sans verdict (choix.txt) : une niche n'apprend de ses succès que s'il y en a.
 
     python etalonner_donnees.py <nom> [poids.pth]   (carte pour l'écriture, puis bac à sable ;
                                                      out/evals/etalonnage_donnees_<nom>.json, run MLflow du même nom)
@@ -65,7 +65,7 @@ def main(name, weights=""):
         report[domain] = block([p for t, p in zip(tasks, per) if t["domain"] == domain])
     stem = f"etalonnage_donnees_{name}"
     path = os.path.join(EVALS, f"{stem}.json")
-    json.dump(report | {"exemples": [{"tâche": t["name"], "glouton": x[0][:400]} for t, x in zip(tasks[:5], texts[:5])]}, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump(report | {"exemples": [{"tâche": t["name"], "glouton": x[0][:400]} for t, x in zip(tasks[:5], texts[:5])], "par tâche": [{"tâche": t["name"], "notes": p} for t, p in zip(tasks, per)]}, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(json.dumps(report, ensure_ascii=False, indent=1), flush=True)
     mlflow = tracker("" if TRIAL else "minimind-evolution", stem, {"tasks": len(tasks), "k": K, "weights": weights or "expert"}, {"git_commit": git_commit(), "fichiers": os.path.relpath(path, ROOT)})
     names = {"glouton entièrement juste": "greedy_right", "un des 5 entièrement juste": "any5_right", "note moyenne du glouton, %": "greedy_score_pct", "tâches": "tasks"}

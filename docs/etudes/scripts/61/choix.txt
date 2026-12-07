@@ -1,0 +1,41 @@
+Étude 61 — le meilleur modèle comme point de départ, et une fusion jugée sur une tâche composée (bogues dans un fichier complet)
+Règles écrites le 7 décembre 2026 à 20:52:23, avant les mesures de l'étape 1 (banc « modules », niche « données » : lancées cette nuit
+après l'étude 60, docs/etudes/scripts/59/lancer_etape1.sh) et avant tout calcul de l'étude 61 sur la carte.
+
+Accord de l'utilisateur (7 décembre, vers 20 h 45) : « Oui et oui », à deux questions :
+  1. « La fusion devient-elle le nouveau point de départ si l'étape 1 ne montre pas de recul ? »
+  2. « La prochaine fusion est-elle jugée sur les bogues en fichier complet plutôt que sur le mélange de tâches ? »
+Origine : l'utilisateur a remarqué que chaque étude repartait de l'expert (« pourquoi on ne garde pas le meilleur comme
+point de départ ? ») et proposé de fusionner des modèles qui ont chacun un avantage sans être bons dans l'ensemble.
+
+1. Deux rôles séparés
+- Point de départ : le meilleur modèle à ce jour. Il porte les acquis d'une étude à l'autre (moyenne de départ de CMA-ES
+  pour une fusion, poids de départ des niches qui apprennent de leurs réussites).
+- Repère : l'expert code 250M (out/experts/expert-code-edu-s1_1024.pth), fixe, présent dans chaque tableau pour lire le
+  chemin parcouru.
+- Règle générale : un candidat remplace le point de départ s'il le bat sur le critère de sélection de son étude (verdict
+  fixé d'avance) sans recul significatif sur les gardes fixées d'avance de cette étude.
+
+2. Adoption de la fusion de l'étude 59 (out/evolution/fusion_s1_meilleur_1024.pth) comme point de départ
+Mesures de l'étape 1, fusion contre expert, test du signe bilatéral sur les cas discordants :
+  A. banc « modules » (corpus/modules.py, fichiers 80 à 239, jamais lus ; 100 premiers problèmes, verifier.py modules
+     --limit 100) : « premier » à 11 candidats (réponse gloutonne puis 10 tirages ; premier candidat qui passe les
+     exemples de l'énoncé, noté sur les tests cachés) ; modules_bilan.py, face à face « premier 11 ».
+  B. niche « données » (200 premières tâches de dataset/code/voir/taches_donnees.jsonl) : tâche réussie si l'un des
+     5 candidats (glouton et 4 tirages) passe tous les tests cachés ; etalonner_donnees.py, notes par tâche (ajoutées
+     ce soir au fichier de sortie, avant la mesure, pour la comparaison appariée).
+  Recul = p < 0,05 avec plus de cas perdus que gagnés par la fusion.
+  Décision : aucun recul sur A ni sur B → la fusion devient le point de départ de l'étude 61 et des suivantes, jusqu'à
+  ce qu'un candidat la remplace (règle générale ci-dessus). Un recul sur A ou sur B → l'expert reste le point de
+  départ ; la fusion reste dans l'archive des spécialistes. Mesure manquante (passe sautée ou échouée) → décision
+  reportée jusqu'à la mesure.
+  Lectures sans verdict : glouton et plafond 11 sur A ; A sans les 10 problèmes déjà vus à l'entraînement (90) ;
+  glouton sur B ; B par domaine.
+  Déjà connu au moment de l'accord (tableau montré à l'utilisateur), hors de la règle : mélange tenu à part 27,9 %
+  contre 14,6 % ; banc maison « premier » à 11 : 94 contre 73 (p = 0,024) ; garde fixée d'avance de l'étude 59 sans
+  recul significatif (p = 0,18) ; MBPP+ glouton en recul, lecture hors verdict (26 contre 40, p = 0,016).
+  Limite : 100 problèmes et 200 tâches donnent peu de cas discordants ; « pas de recul significatif » ne prouve pas
+  l'égalité.
+
+3. Fusion jugée sur les bogues : conception à fixer avec l'utilisateur avant tout calcul, par un ajout daté à ce
+fichier.
