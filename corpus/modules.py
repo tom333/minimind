@@ -119,8 +119,9 @@ def constants(fn):
     return list(dict.fromkeys(values))[:8]
 
 
-def pick(src, seed=0):
-    """La fonction à retirer d'un module réel et ce qu'il faut pour l'essayer ; None si le module ne s'y prête pas."""
+def pick(src, seed=0, max_chars=MAX_CHARS):
+    """La fonction à retirer d'un module réel et ce qu'il faut pour l'essayer ; None si le module ne s'y prête pas
+    (le module sans elle dépasse `max_chars` caractères, entre autres)."""
     src = src.replace("\r\n", "\n").replace("\r", "\n")  # fins de ligne Windows ou anciennes : celles d'Unix
     try:
         tree = ast.parse(src)
@@ -152,16 +153,16 @@ def pick(src, seed=0):
         code = [line for line in solution if line.strip()]
         if not 2 <= len(code) <= 25 or not documented and len(fn.body) < 1 or any(not line.startswith("    ") for line in code):
             continue
-        options.append((fn, documented, doc, solution, callers))
+        options.append((fn, documented, doc, start, solution, callers))
     if not options:
         return None
-    fn, documented, doc, solution, callers = random.Random(seed).choice(options)
-    cut = set(range(fn.lineno - 1, fn.end_lineno))
-    cut |= {i for n in tree.body if main_block(n) for i in range(n.lineno - 1, n.end_lineno)}
+    fn, documented, doc, start, solution, callers = random.Random(seed).choice(options)
+    main = {i for n in tree.body if main_block(n) for i in range(n.lineno - 1, n.end_lineno)}
+    cut = main | set(range(fn.lineno - 1, fn.end_lineno))
     context = "\n".join(line for i, line in enumerate(lines) if i not in cut).rstrip()
     while "\n\n\n\n" in context:
         context = context.replace("\n\n\n\n", "\n\n\n")
-    if len(context) > MAX_CHARS:
+    if len(context) > max_chars:
         return None
     signature = lines[fn.lineno - 1 : fn.body[0].lineno - 1]
     while signature and not signature[-1].strip():
@@ -179,6 +180,9 @@ def pick(src, seed=0):
         "own": own_calls(tree, fn),
         "seeds": constants(fn),
         "callers": [[c.name, len(c.args.args), own_calls(tree, c), constants(c)] for c in callers],
+        "text": "\n".join(line for i, line in enumerate(lines) if i not in main).rstrip("\n") + "\n",  # le fichier tel quel, sans bloc __main__
+        "original": original,  # la fonction d'origine telle qu'écrite dans le fichier
+        "head": "\n".join(lines[fn.lineno - 1 : start]),  # signature et docstring d'origine
     }
 
 
@@ -284,7 +288,7 @@ if __name__ == "__main__":
             rows.append({"task_id": f"modules/{len(rows)}", "entry_point": f["name"], "prompt": text, "canonical_solution": f["solution"], "test": EQ + "\n".join(asserts) + "\n",
                          "integration": len(got["joint"]), "callers": [c[0] for c in f["callers"]]} | meta)  # fmt: skip
         else:
-            rows.append({"task": "module", "name": f["name"], "head": f["signature"], "body": f["solution"], "prompt": text, "tests": own + got["joint"], "solution": f["solution"]} | meta)
+            rows.append({"task": "module", "name": f["name"], "head": f["signature"], "body": "\n" + f["solution"], "prompt": text, "tests": own + got["joint"], "solution": f["solution"]} | meta)
         if args.count and len(rows) == args.count:
             break
     with open(out, "w", encoding="utf-8") as fh:

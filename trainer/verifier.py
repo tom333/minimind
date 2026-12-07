@@ -12,7 +12,7 @@ problème. Chaque programme distinct n'est exécuté qu'une fois.
 
 Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
         python verifier.py mbpp --k 100 --batch 96 --dtype bfloat16 --max_new 256 --workers 6 --passing_only --name verifier_mbpp_k100
-        python verifier.py corpus|modules --k 100 --batch 96 …   (bancs maison de corpus/banc_corpus.py et corpus/modules.py ; --batch obligatoire : la
+        python verifier.py corpus|modules|bogues --k 100 --batch 96 …   (bancs maison de corpus/banc_corpus.py, corpus/modules.py et corpus/bogues.py ; --batch obligatoire : la
                                                            réponse gloutonne y est écrite avec les tirages)
         python verifier.py mbpp --k 10 --batch 96 --retrieve 2 …   (les 2 fonctions de l'index les plus proches de
                                                            l'énoncé sont écrites avant lui ; réponse gloutonne réécrite)
@@ -145,7 +145,7 @@ if __name__ == "__main__":
     from trainer.reecriture import load_expert, load_jsonl, practice
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("bench", choices=["humaneval", "mbpp", "corpus", "modules"])
+    parser.add_argument("bench", choices=["humaneval", "mbpp", "corpus", "modules", "bogues"])
     parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
@@ -168,8 +168,8 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0, help="--batch : graine des tirages (une autre graine donne d'autres tirages des mêmes énoncés)")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
-    if (args.bench in ("corpus", "modules") or args.retrieve or args.weights) and not args.batch:
-        parser.error("corpus, modules, --retrieve, --weights : --batch obligatoire")
+    if (args.bench in ("corpus", "modules", "bogues") or args.retrieve or args.weights) and not args.batch:
+        parser.error("corpus, modules, bogues, --retrieve, --weights : --batch obligatoire")
     if args.query == "reference" and args.bench != "corpus":
         parser.error("--query reference : banc maison seulement")
     start = time.time()
@@ -202,7 +202,7 @@ if __name__ == "__main__":
             }
             for r in rows
         ]
-    elif args.bench in ("corpus", "modules"):  # bancs maison (corpus/banc_corpus.py, corpus/modules.py) : réponse gloutonne écrite ici
+    elif args.bench in ("corpus", "modules", "bogues"):  # bancs maison (corpus/banc_corpus.py, modules.py, bogues.py) : réponse gloutonne écrite ici
         probs = [
             {"id": r["task_id"], "prompt": r["prompt"].rstrip(), "head": "", "entry": r["entry_point"], "test": r["test"], "greedy": None, "reference": r["prompt"] + r["canonical_solution"]}
             for r in map(json.loads, open(os.path.join(ROOT, "dataset", "bancs", f"{args.bench}.jsonl"), encoding="utf-8"))

@@ -103,6 +103,14 @@ def tasks(f, rng):
     return out + [problem(f, "predire", f["head"] + "\n" + "\n".join(f["body"]) + f"\n\n>>> {s['call']}\n", s["value"], s)]
 
 
+def report(call, want, got):
+    """Le rapport d'un appel qui échoue (`got` : sa ligne de PROBE) : ce qu'il rend, coupé à 80 caractères, ou l'erreur
+    qu'il lève, au lieu de la valeur attendue."""
+    if "error" in got:
+        return f"{call} raises {got['error']} instead of returning {want}"
+    return f"{call} returns {got['got'][:80]}{'...' * (len(got['got']) > 80)} instead of {want}"
+
+
 def fix(f, buggy, seen):
     """Le problème « corriger » pour un corps bogué de f et ce que ses appels ont donné dans le bac à sable (`seen`,
     PROBE) : la version boguée, le premier appel qui échoue (ce qu'il rend, coupé à 80 caractères, ou l'erreur qu'il
@@ -110,10 +118,7 @@ def fix(f, buggy, seen):
     programme noté (énoncé + essai) redéfinit la fonction. None si aucun appel n'échoue."""
     for s, got in zip(f["samples"], seen):
         if not got["ok"]:
-            if "error" in got:
-                message = f"{s['call']} raises {got['error']} instead of returning {s['value']}"
-            else:
-                message = f"{s['call']} returns {got['got'][:80]}{'...' * (len(got['got']) > 80)} instead of {s['value']}"
+            message = report(s["call"], s["value"], got)
             return problem(f, "corriger", f"# Buggy version\n{f['head']}\n" + "\n".join(buggy) + f"\n\n# {message}\n\n# Fixed version\n{f['head']}")
     return None
 
