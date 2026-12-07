@@ -42,6 +42,18 @@ note sur un lot : ±3 points) :
 
 - Le palier est atteint dès la génération 3 (67 minutes) ; ensuite, rien ne monte au-delà du bruit des lots. La
   diversité des gènes ne baisse pas (0,18 au départ, 0,27 à la fin) : la population n'a pas convergé.
+- *Lecture après coup, sans verdict* (`docs/etudes/scripts/59/bruit_selection.py`, 7 décembre ; run MLflow
+  `fusion_bruit_selection`). À la génération 0, les deux lignées « corriger » seules sont en tête (+12,5 points sur
+  l'ancêtre chacune, rangs 1 et 2 sur 64) ; le meilleur des générations 1 et 2 est encore surtout corriger 2, puis un
+  mélange des deux « corriger » avec un peu de « prédire ». Pour les élites choisies aux générations 0 à 2, le classement
+  sur le lot qui les a choisies prédit le classement sur le lot suivant (corrélation +0,57 sur 24 élites, p = 0,004 par
+  permutation) ; pour celles des générations 3 à 12, plus du tout (+0,07 sur 80 élites, p = 0,50). Les génomes de la
+  population diffèrent alors moins que le bruit d'un lot de 128 problèmes : la sélection tire au sort. Avec la note
+  finale (27,9 % contre 26,9 % pour corriger 2 seule, présente dès le départ), le travail utile de la sélection tient
+  dans le choix des acquis « corriger » ; la montée du tableau jusqu'à la génération 3 doit beaucoup à l'effet des
+  lots. La diversité qui monte s'accorde avec une dérive des gènes que la sélection ne voit plus, pas avec une
+  exploration utile. Une population plus grande, jugée sur des lots aussi petits, ne changerait rien : plus de
+  candidats, autant de bruit.
 
 *Note finale* sur les 1 024 problèmes tenus à part (entièrement justes en %, plus haut = mieux ; écart type ±1,4
 point sur le total) :
@@ -197,7 +209,9 @@ passe DS-1000 de cette fiche s'est faite entièrement avec l'ancien chemin.
   50) double presque la réussite de l'ancêtre (27,9 % contre 14,6 % sur 1 024 problèmes tenus à part) et bat
   l'expert sur le banc maison (V2 : 94 contre 73, p = 0,024), mais ne fait pas mieux que la lignée corriger 2 seule
   (V1 : 94 contre 100, p = 0,52). Le palier est atteint dès la troisième génération : avec ces acquis, la
-  recombinaison n'apporte pas de capacité nouvelle, elle compose un généraliste.
+  recombinaison n'apporte pas de capacité nouvelle, elle compose un généraliste. Lu après coup, la sélection ne voit
+  plus de différence entre génomes après la génération 2 (corrélation +0,07 d'un lot à l'autre) : au-delà du choix des
+  acquis « corriger », il faudrait une note bien moins bruitée pour départager les mélanges.
 - **Le coût sur les exercices grandit** : MBPP+ glouton 26 contre 40 pour l'expert (p = 0,016), le plus bas de tous
   les modèles ; la garde fixée d'avance (« premier » à 11, bancs réunis) reste dans le bruit (p = 0,18).
 - **L'analyse de données réelle part de zéro** : DS-1000 à 0 pour les trois modèles, faute d'abord de suivre le
