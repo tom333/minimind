@@ -15,7 +15,9 @@ niche de tâches data générées par programme.
 **Protocole** (écrit avant toute mesure : `docs/etudes/scripts/59/choix.txt`, avec deux ajouts datés).
 - *Acquis* : les 8 lignées de la fiche 50 (δ = poids de la lignée − poids de l'ancêtre). *Génome* : un coefficient
   par acquis et par groupe de couches (8 × 19). *Enfant* : ancêtre + Σ coefficient × acquis (arithmétique des tâches
-  par couche, Ilharco et al. 2023 ; recherche évolutive des coefficients à la manière d'Akiba et al. 2024).
+  par couche, Ilharco et al. 2023 ; recherche évolutive des coefficients inspirée d'Akiba et al. 2024, mais ce n'est
+  pas leur méthode : ils emploient CMA-ES, population 4 + ⌊3 ln n⌋, notée sur un jeu fixe de 1 069 exemples, pendant
+  1 000 essais ; ici, un algorithme génétique noté sur des lots neufs de 128 problèmes).
 - *Population* : 64 génomes ; au départ l'ancêtre, chaque lignée seule, la moyenne et la somme des acquis, puis des
   génomes tirés autour de la moyenne ; élite de 8 ; croisement uniforme et mutation gaussienne (σ 0,1).
 - *Sélection* : réponses gloutonnes sur un lot de 128 problèmes tirés à neuf à chaque génération dans une réserve de
@@ -52,8 +54,10 @@ note sur un lot : ±3 points) :
   finale (27,9 % contre 26,9 % pour corriger 2 seule, présente dès le départ), le travail utile de la sélection tient
   dans le choix des acquis « corriger » ; la montée du tableau jusqu'à la génération 3 doit beaucoup à l'effet des
   lots. La diversité qui monte s'accorde avec une dérive des gènes que la sélection ne voit plus, pas avec une
-  exploration utile. Une population plus grande, jugée sur des lots aussi petits, ne changerait rien : plus de
-  candidats, autant de bruit.
+  exploration utile. Correction du même jour, après lecture de la littérature : une population plus grande aiderait si
+  le parent suivant était la moyenne de nombreux génomes choisis, comme dans les stratégies d'évolution (Arnold et
+  Beyer : agrandir la population vaut mieux que réévaluer, pour une part de sélection bien réglée) ; dans ce schéma,
+  qui recopie les meilleurs, elle ajoute surtout des candidats chanceux.
 
 *Note finale* sur les 1 024 problèmes tenus à part (entièrement justes en %, plus haut = mieux ; écart type ±1,4
 point sur le total) :

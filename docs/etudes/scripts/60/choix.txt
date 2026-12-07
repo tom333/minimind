@@ -70,3 +70,9 @@ Toutes les conditions sont rapportées. Si une passe manque (carte reprise, veil
 est dite manquante et son verdict n'est pas rendu ; aucune passe n'est relancée avec d'autres réglages sans le dire.
 Coût prévu : 2,5 h de générations + 10 à 20 min de note finale + 3 passes « bogues » de 15 à 25 min, soit 3 h 15 à
 4 h de carte ; un seul lancement (docs/etudes/scripts/60/lancer.sh), à l'heure que donnera l'utilisateur.
+
+Ajout du 07 décembre 2026 à 18:56:38, avant tout calcul sur la carte (demande de l'utilisateur, après la lecture après
+coup de l'étude 59) : lecture sans verdict de la sélection, comme docs/etudes/scripts/59/bruit_selection.py. Pour les
+élites choisies ensemble à une génération, corrélation entre leur gain sur le lot qui les a choisies et leur gain sur
+le lot suivant, centrés dans la cohorte ; générations 0 à 2, puis 3 et suivantes ; test par permutation (bilan.py :
+selection). Proche de 0 : la sélection ne voit plus de différence entre génomes et tire au sort.
