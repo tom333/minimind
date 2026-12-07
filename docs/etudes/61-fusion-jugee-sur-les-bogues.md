@@ -88,11 +88,32 @@ Partant de la fusion, presque rien ne reste à combiner : ce que les autres mod�
 15 de ces 31 tâches, l'expert lui-même les réussit (la fusion les a perdues). Partant de l'expert, la fusion de la
 fiche 59 fait déjà l'essentiel de ce que la recherche pourrait trouver.
 
-*Décision en attente* : elle suit la règle d'adoption (règle 2 de `choix.txt`), dont les mesures (étape 1 de la
-fiche 59 : banc « modules » et niche « données ») avaient échoué la nuit du 7 au 8 décembre et tournent le 8 au
-matin.
+*Adoption* (règle 2 de `choix.txt` ; mesures de l'étape 1 de la fiche 59, échouées la nuit du 7 au 8 décembre,
+refaites le 8 au matin) : A, banc « modules », « premier » à 11, fusion 8 contre 13 pour l'expert (2 gagnées,
+7 perdues, p = 0,18) ; B, niche « données », un des 5, 5 contre 5 (2 et 2, p = 1). Aucun recul significatif : **la
+fusion de la fiche 59 devient le point de départ**, l'expert reste le repère. Les lectures d'écriture penchent
+pourtant toutes contre elle (fiche 59, section 5).
 
-**Coût.** 12 min de carte pour le diagnostic.
+**Décision : NO-GO.** Depuis la fusion, la complémentarité est de 4,4 %, sous le seuil de 5 % : pas de recherche
+CMA-ES ; l'étude s'arrête au diagnostic, comme prévu par la règle.
+
+## Conclusion
+
+- **Les acquis des lignées de la fiche 50 sont épuisés pour la correction de bogues** : la fusion de la fiche 59 en
+  fait déjà l'essentiel (33,1 % de décisions toutes justes contre 10,5 % pour l'expert) ; ce que les autres modèles
+  réussissent en plus tient en 4,4 % des tâches, dispersés.
+- **Une part de ce gain est un raccourci** : un a priori sur le jeton (`==` plutôt que `!=`, `+` plutôt que `-`), qui
+  réussit une direction de chaque paire et rate l'autre. Une mesure qui compte les deux directions le neutraliserait
+  (proposée à l'utilisateur, pas encore décidée).
+- **Trouver le coupable reste hors de portée** : en marche 2, où il faut nommer la fonction boguée, 5,9 % au mieux.
+- Pour aller plus loin, il faut de nouveaux acquis, pas une nouvelle combinaison des anciens.
+
+**Limites.** Lecture forcée, pas écriture : des décisions justes ne garantissent pas une fonction juste écrite (fiche
+60 : 2 % en écriture gloutonne sur les énoncés longs du banc) ; une seule fusion comme point de départ ; seuil de 5 %
+fixé par un ordre de grandeur, pas par une mesure de la puissance du banc ; tâches de la niche, dont les bogues sont
+tirés par les mêmes substitutions que celles des lignées « corriger ».
+
+**Coût.** 12 min de carte pour le diagnostic ; les mesures d'adoption sont comptées à la fiche 59 (section 5).
 
 **Reproduire.** Depuis la racine : `bash docs/etudes/scripts/61/lancer.sh` (adoption puis diagnostic ; RTX 3060) ;
 lecture des paires : `python docs/etudes/scripts/61/raccourcis.py`. Règles : `docs/etudes/scripts/61/choix.txt`.

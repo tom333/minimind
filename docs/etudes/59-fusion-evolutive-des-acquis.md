@@ -150,7 +150,7 @@ plusieurs milliards de paramètres) :
 - L'écriture a pris 30 minutes de carte par modèle : énoncés longs (375 tokens en médiane, jusqu'à 2 125), et lots
   réduits par la mémoire des scores d'attention (section 4). La lecture du banc « module » et l'étalonnage de la
   niche data, prévus ensuite, n'ont pas démarré avant 15 h 45 (la carte sert à un autre projet après 17 h) : ils
-  passent à la prochaine session.
+  passent à la prochaine session (section 5).
 
 ## 4. Un fichier complet, et lire loin
 
@@ -204,8 +204,46 @@ chemin d'attention de l'écriture passe désormais par `scaled_dot_product_atten
 est borné en tokens (lot × (énoncé + écriture)) et non plus en paires (DS-1000 : 49 séquences par lot à 734 tokens
 au lieu de 11, 20 au lieu d'une à 2 125). Contrôles sur le processeur, en float32 : cache réservé égal au cache
 ordinaire à 10⁻⁵ près, suite de tests entière (116 réussis), et l'expert écrit le même texte qu'avant sur 8 énoncés
-DS-1000 et « bogues » de 85 à 2 400 tokens (8 sur 8). Le gain de vitesse sur la carte n'est pas encore mesuré ; la
-passe DS-1000 de cette fiche s'est faite entièrement avec l'ancien chemin.
+DS-1000 et « bogues » de 85 à 2 400 tokens (8 sur 8). La passe DS-1000 de la section 3 s'est faite entièrement avec
+l'ancien chemin ; le gain sur la carte est mesuré à la section 5.
+
+## 5. Étape 1 (8 décembre) : un module, des données, la nouvelle écriture
+
+Les trois passes reportées (accord : « oui, ajoute l'étape 1 »), mêmes options que prévu ; elles servent aussi à la
+règle d'adoption de la fiche 61. La nuit du 7 au 8 décembre, toutes les écritures ont planté sur la carte : la sortie
+de `scaled_dot_product_attention` y est rangée autrement en mémoire que sur le processeur, et `.view` la refusait
+(correction `748fa0f`, avec un test qui reproduit cette disposition sur le processeur ; contrôle sur la carte :
+l'expert écrit le même texte par lots de 3 et un par un, 6 énoncés sur 6). Le matin, la notation est tombée sur un
+docstring que doctest refuse dans un fichier du banc « bogues » (`51e4761` ; notation vérifiée avec les 518 solutions
+d'origine : 518 justes). Relance après la veille matinale (« lance après la veille matinale »), 37 min de carte.
+
+*Une fonction dans un vrai module* (100 premiers problèmes, fichiers 80 à 239 jamais lus ; réponse gloutonne et 10
+tirages ; problèmes entièrement justes sur les tests cachés, plus haut = mieux ; aucun repère public) :
+
+| Modèle | Glouton | « Premier » à 11 | Plafond 11 | Un candidat passe les exemples |
+|---|---|---|---|---|
+| Expert | 8 | 13 | 16 | 34 |
+| Fusion | 4 | 8 | 11 | 31 |
+
+Face à face, fusion contre expert : glouton 2 gagnés, 6 perdus (p = 0,29) ; « premier » à 11 : 2 et 7 (p = 0,18). Sans
+les 10 problèmes dont la fonction a été vue à l'entraînement : « premier » à 11, 13 contre 7 (1 et 7, p = 0,070).
+
+*Niche « données »* (200 premières tâches, réponse gloutonne et 4 tirages ; tâches entièrement justes, plus haut =
+mieux) : expert 3 en glouton, 5 avec l'un des 5 candidats (2,5 %) ; fusion 0 et 5 (face à face « un des 5 » : 2 et 2,
+p = 1). Note moyenne du glouton (part des tests passés) : 2,8 % contre 0,2 %. Par domaine, les réussites de l'expert
+viennent de « inventory » (2 sur 33) et « sales » (1 sur 20) ; ailleurs, rien. Une niche « données » qui apprendrait de
+ses succès en aurait 5 sur 200 au départ : de quoi démarrer, lentement.
+
+*Nouvelle écriture sur DS-1000* (`sdpa_ds1000.py`, expert, mêmes 439 problèmes, glouton et 10 tirages) : 8,1 min de
+carte contre 30,7 avec l'ancien chemin (plus bas = mieux : 3,8 fois plus rapide). 387 réponses gloutonnes sur 439
+identiques ; les autres diffèrent par l'arrondi (scores en bfloat16 au lieu de float32). Notes inchangées, au
+plancher : 0 glouton juste ; plafond 11 : 1 contre 0.
+
+- *Lecture sans verdict* : toutes les lectures d'écriture penchent contre la fusion (module, données, et MBPP+
+  glouton à la section 2), sans qu'aucune ne franchisse le seuil. La fusion gagne en correction ce qu'elle semble
+  perdre en écriture ; « pas de recul significatif » ne prouve pas l'égalité.
+- *Adoption* (règle fixée d'avance, fiche 61) : aucun recul significatif sur le module ni sur les données, donc la
+  fusion devient le point de départ des études suivantes ; l'expert reste le repère.
 
 ## Conclusion
 
@@ -220,6 +258,9 @@ passe DS-1000 de cette fiche s'est faite entièrement avec l'ancien chemin.
   les modèles ; la garde fixée d'avance (« premier » à 11, bancs réunis) reste dans le bruit (p = 0,18).
 - **L'analyse de données réelle part de zéro** : DS-1000 à 0 pour les trois modèles, faute d'abord de suivre le
   format.
+- **Les marches vers les vrais cas sont étalonnées** (section 5) : une fonction dans un vrai module, 13 % pour
+  l'expert (« premier » à 11) ; tâches data générées, 2,5 % (un des 5) ; la fusion est derrière sur les deux, sans
+  écart significatif, et devient malgré tout le point de départ selon la règle fixée d'avance (fiche 61).
 - **Terrains prêts pour la suite** (accord de l'utilisateur : fichier complet, contexte suffisant, évolution seule) :
   corriger un bogue dans un fichier complet (1 442 tâches de banc, 827 de niche, dont 202 et 107 avec le bogue à plus
   de 2 048 tokens de la fin), « lire loin » (600 et 281 extraits de 8 192 tokens), bancs nettoyés du code déjà vu à
@@ -227,14 +268,16 @@ passe DS-1000 de cette fiche s'est faite entièrement avec l'ancien chemin.
 
 **Limites.** Une seule fusion (une graine, 14 générations) ; acquis des seules lignées de la fiche 50 ; le banc
 maison et les bancs publics sont écrits avec 11 candidats ; DS-1000 en plancher ne compare rien ; les contrôles
-sur le code déjà vu ne voient que les copies exactes (pas les copies retouchées) ; la vitesse de la nouvelle
-écriture n'est pas mesurée sur la carte.
+sur le code déjà vu ne voient que les copies exactes (pas les copies retouchées) ; 100 problèmes de module et 200
+tâches de données donnent peu de cas discordants.
 
 **Reproduire.** Depuis `trainer/` : `bash ../docs/etudes/scripts/59/lancer.sh` (fusion 3,7 h puis mesures, RTX 3060),
-`bash ../docs/etudes/scripts/59/lancer_ds1000.sh` ; puis, depuis la racine, `python docs/etudes/scripts/59/controle_niches.py`.
+`bash ../docs/etudes/scripts/59/lancer_ds1000.sh` ; puis, depuis la racine, `python docs/etudes/scripts/59/controle_niches.py` ;
+étape 1 : `FIN=1700 bash docs/etudes/scripts/59/lancer_etape1.sh`.
 Terrains : `python -m corpus.bogues banc` et `taches`, `python -m corpus.lire_loin --files 80-89 --count 300` et
 `--files 0-79 --count 600`, puis `python docs/etudes/scripts/59/deja_vus.py --filtrer`. Règles écrites avant les
 mesures : `docs/etudes/scripts/59/choix.txt`. Sorties : `out/evolution/fusion_s1*`, `out/evals/fusion_bilan.json`,
 `fusion_controle_niches.json`, `ds1000_<modèle>.json`, `bench_fusion_s1.json`, `out/analyses/59/deja_vus.json` ;
 MLflow : expérience `minimind-evolution`, runs `fusion_s1`, `verifier_<banc>_fusion`, `fusion_bilan`,
-`fusion_controle_niches`, `ds1000_<modèle>`, `deja_vus`.
+`fusion_controle_niches`, `ds1000_<modèle>`, `deja_vus`, `etalonnage_donnees_<modèle>`, `verifier_modules_<modèle>`,
+`modules_bilan`, `ds1000_expert_sdpa`, `ds1000_sdpa`.
