@@ -1,7 +1,8 @@
 """Étude 59 : banc « une fonction dans un vrai module » (corpus/modules.py, fichiers 80 à 239, jamais lus), première
 lecture : l'expert et le meilleur génome de la fusion écrivent leur réponse gloutonne et 10 tirages sur les
 MODULES_LIMIT premiers problèmes (trainer/verifier.py modules --limit). Comparaison à 11 candidats, sans verdict
-(choix.txt) : c'est l'étalonnage de la marche.
+(choix.txt) : c'est l'étalonnage de la marche. Relu aussi sans les problèmes dont la fonction est déjà dans les
+fichiers d'entraînement (deja_vus.py : out/analyses/59/deja_vus.json).
 
     python modules_bilan.py    (processeur : out/evals/modules_bilan.json, run MLflow modules_bilan)
 """
@@ -24,9 +25,8 @@ def versus(a, b):
     return {"gagnés": wins, "perdus": losses, "p": sign_test(wins, losses)}
 
 
-def main():
-    runs = {n: rows(p) for n in NAMES if os.path.exists(p := os.path.join(EVALS, f"verifier_modules_{n}.jsonl"))}
-    ids = list(runs["expert"])
+def block(runs, ids):
+    """Problèmes justes à 11 candidats (glouton, premier qui passe les exemples, plafond), et fusion contre expert."""
     got = {}
     for name, run in runs.items():
         cands = {i: pairs(run[i], 11) for i in ids}
@@ -37,6 +37,15 @@ def main():
     report = {"problèmes": len(ids)} | {k: sum(v) for k, v in got.items()}
     if "fusion" in runs:
         report["face à face"] = {f"fusion contre expert, {m}": versus(got[f"fusion : {m}"], got[f"expert : {m}"]) for m in ("glouton", "premier 11", "plafond 11")}
+    return report
+
+
+def main():
+    runs = {n: rows(p) for n in NAMES if os.path.exists(p := os.path.join(EVALS, f"verifier_modules_{n}.jsonl"))}
+    ids = list(runs["expert"])
+    seen = set(json.load(open(os.path.join(ROOT, "out", "analyses", "59", "deja_vus.json"), encoding="utf-8"))["identifiants déjà vus"])
+    report = block(runs, ids)
+    report["sans les problèmes déjà vus à l'entraînement"] = block(runs, [i for i in ids if i not in seen])
     path = os.path.join(EVALS, "modules_bilan.json")
     json.dump(report, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(json.dumps(report, ensure_ascii=False, indent=1), flush=True)
@@ -45,9 +54,11 @@ def main():
     from trainer.provenance import git_commit
 
     mlflow = tracker("" if TRIAL else "minimind-evolution", "modules_bilan", {"problems": len(ids), "models": " ".join(runs)}, {"git_commit": git_commit(), "fichiers": os.path.relpath(path, ROOT)})
-    metrics = {ascii_name(k): v for k, v in report.items() if not isinstance(v, dict)}
-    for duel, r in report.get("face à face", {}).items():
-        metrics |= {ascii_name(f"{duel} {kk}"): vv for kk, vv in r.items()}
+    metrics = {}
+    for prefix, part in (("", report), ("unseen ", report["sans les problèmes déjà vus à l'entraînement"])):
+        metrics |= {ascii_name(prefix + k): v for k, v in part.items() if not isinstance(v, dict)}
+        for duel, r in part.get("face à face", {}).items():
+            metrics |= {ascii_name(f"{prefix}{duel} {kk}"): vv for kk, vv in r.items()}
     track(mlflow, "log_metrics", metrics)
     track(mlflow, "end_run")
 
