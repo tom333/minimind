@@ -5,7 +5,9 @@ Un pas d'entraînement dans les conditions des sessions réelles (micro-lots de 
 largeur et de profondeur données. Mesure le temps d'un micro-pas (aller + retour), celui d'une mise à jour (écrêtage +
 optimiseurs) et la mémoire (poids seuls ; après une mise à jour, gradients rendus ; maximum). Une taille qui ne tient
 pas en mémoire est notée telle quelle, avec l'étape où elle casse. Un processus par taille (mémoire propre).
-Usage : cd trainer && python ../docs/etudes/scripts/63/banc_croissance.py 1024 18 sortie.json
+Usage : cd trainer && python ../docs/etudes/scripts/63/banc_croissance.py 1024 18 sortie.json [LOT CUMUL]
+        (LOT CUMUL : séquences par micro-lot et micro-lots par mise à jour, 2 et 5 par défaut ; 1 et 10 = mêmes
+        tokens par mise à jour, moitié moins d'activations en mémoire)
 """
 
 import json
@@ -22,7 +24,10 @@ import torch  # noqa: E402
 
 from model.model_minimind import MiniMindConfig, MiniMindForCausalLM  # noqa: E402
 
-VOCAB, BATCH, SEQ, ACC = 16031, 2, 2048, 5
+VOCAB, SEQ = 16031, 2048
+BATCH, ACC = (
+    int(v) for v in sys.argv[4:6] or (2, 5)
+)  # séquences par micro-lot, micro-lots par mise à jour
 WARMUP, UPDATES = (
     2,
     4,
@@ -34,6 +39,7 @@ def run(hidden, layers):
     out = {
         "hidden": hidden,
         "layers": layers,
+        "lot": BATCH,
         "tokens_par_micro_pas": BATCH * SEQ,
         "cumul": ACC,
     }
@@ -110,14 +116,14 @@ def run(hidden, layers):
             statistics.median(micro[WARMUP * ACC :]),
             statistics.median(update[WARMUP:]),
         )
-        out.update(
-            ms_micro_pas=fb * 1000,
-            ms_mise_a_jour=up * 1000,
-            tokens_s_cumul5=ACC * BATCH * SEQ / (ACC * fb + up),
-            tokens_s_cumul1=BATCH * SEQ / (fb + up),
-            part_optimiseur_cumul5=up / (ACC * fb + up),
-            part_optimiseur_cumul1=up / (fb + up),
-        )
+        out.update(ms_micro_pas=fb * 1000, ms_mise_a_jour=up * 1000)
+        for tokens in (
+            20480,
+            4096,
+        ):  # tokens par mise à jour : celui des sessions, et un cinquième
+            step = tokens / (BATCH * SEQ) * fb + up
+            out[f"tokens_s_maj{tokens}"] = tokens / step
+            out[f"part_optimiseur_maj{tokens}"] = up / step
     return out
 
 

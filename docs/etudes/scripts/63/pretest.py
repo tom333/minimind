@@ -277,7 +277,7 @@ def period(summaries, variant):
 
 
 def bilan(path):
-    data = read(path)
+    data, extra = read(path), f"{EVALS}/apres_coup_63.json"
     summaries = {regime: summary(rows) for regime, rows in data["qualite"].items()}
     total = {
         m: sum(count * data["couts"][f"{a}x{b}"][m] for (a, b), count in SHAPES.items())
@@ -321,6 +321,7 @@ def bilan(path):
             for r, rows in data["qualite"].items()
         },
         "lectures": data["lectures"],
+        "apres_coup": read(extra) if os.path.exists(extra) else {},
         "croissance": [
             read(f) for f in sorted(glob.glob(f"{EVALS}/croissance_63_*.json"))
         ],
@@ -369,9 +370,20 @@ def bilan(path):
     for c in report["croissance"]:
         metrics.update(
             {
-                f"croissance_{c['hidden']}x{c['layers']}_{k}": x
+                f"croissance_{c['hidden']}x{c['layers']}_lot{c['lot']}_{k}": x
                 for k, x in c.items()
                 if isinstance(x, float)
+            }
+        )
+    for r, d in report[
+        "apres_coup"
+    ].items():  # lectures après coup, sans verdict (apres_coup.py)
+        metrics.update({f"apres_{r}_{k}": x for k, x in d["spectre"].items()})
+        metrics.update(
+            {
+                f"apres_{r}_{m}_{stat}": x
+                for m, cell in d["qualite"].items()
+                for stat, x in cell.items()
             }
         )
     track(mlflow, "log_metrics", metrics)

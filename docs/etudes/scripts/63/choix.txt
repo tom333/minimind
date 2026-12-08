@@ -103,3 +103,13 @@ Ajouts du 9 décembre à 00:35:41, après relecture du code et toujours avant to
   tailles du banc qui le seraient.
 - Point 1, unité : la mémoire est donnée en Gio (la carte : 12 288 Mio = 12 Gio, dont environ 1 Gio pris par
   l'affichage).
+
+Ajout du 9 décembre à 01:01:39, APRÈS les mesures (20 min 27 s de carte consommées) : hors règle, sans verdict.
+Le banc de croissance a montré qu'au micro-lot des sessions (2 × 2 048 tokens) seul le 250M tient en mémoire : les
+quatre tailles au-dessus cassent à l'aller-retour, et le banc n'a donc aucun temps d'optimiseur au-delà de 250M.
+Dans le budget restant (30 min au total), le même banc est refait avec un micro-lot de 1 × 2 048 tokens et un cumul
+de 10 (mêmes 20 480 tokens par mise à jour), pour 1 536 × 18, 1 024 × 36, puis 1 536 × 24 si le budget le permet.
+Et des lectures sur processeur, sur les mêmes mises à jour (docs/etudes/scripts/63/apres_coup.py) : spectre réel et
+persistance du sous-espace dominant, préconditionneur de long cours, orthogonalisation fidèle moins chère
+(normalisation spectrale, retrait des directions dominantes). Ces lectures ont été choisies en connaissant le
+résultat du pré-test : elles orientent la suite, elles ne tranchent rien.

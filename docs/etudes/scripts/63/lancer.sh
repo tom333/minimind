@@ -10,7 +10,8 @@
 # Portes : une passe de carte ne démarre que si la carte est libre (moins de 1 500 Mio pris), si sa durée prévue tient
 # dans ce qui reste du budget de carte ($BUDGET min) et avant $FIN ; une passe encore en cours à $FIN est arrêtée. Une
 # passe dont le résultat existe n'est pas refaite. Journal : out/nuit/etude63.log.
-#     FIN=0200 bash docs/etudes/scripts/63/lancer.sh     (FIN obligatoire, hhmm : la carte est rendue à cette heure)
+#     FIN=0200 bash docs/etudes/scripts/63/lancer.sh     (FIN obligatoire, hhmm : la carte est rendue à cette heure ;
+#                                                         DEJA=1227 : secondes de carte d'un lancement précédent)
 ROOT=/data/projets/perso/minimind
 HERE=$ROOT/docs/etudes/scripts/63
 OUT=$ROOT/out/etude63
@@ -25,7 +26,7 @@ say() { echo "$(date '+%H:%M:%S') $*" >> $LOG; }
 used() { nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1; }
 END=$(date -d "${FIN:0:2}:${FIN:2:2}" +%s) || exit 1
 [ $END -le $(date +%s) ] && END=$(( END + 86400 ))  # FIN déjà passée aujourd'hui : demain
-CARD=0  # secondes de carte consommées (chargement et compilation compris)
+CARD=${DEJA:-0}  # secondes de carte consommées, chargement et compilation compris (DEJA : celles d'un lancement précédent)
 gate() {  # nom de la passe, minutes prévues : budget, heure, carte libre
   if [ $(( CARD + $2 * 60 )) -gt $(( BUDGET * 60 )) ]; then say "SAUTÉE $1 : $2 min ne tiennent plus dans le budget de $BUDGET min"; return 1; fi
   if [ $(( $(date +%s) + $2 * 60 )) -gt $END ]; then say "SAUTÉE $1 : moins de $2 min avant $FIN"; return 1; fi
@@ -74,6 +75,17 @@ for size in "1024 18" "1024 36" "1536 18" "1536 24" "2048 20"; do
   set -- $size
   run croissance_63_$1x$2 3 $EVALS/croissance_63_$1x$2.json $PY -u $HERE/banc_croissance.py $1 $2 $EVALS/croissance_63_$1x$2.json
 done
+# Ajouts après coup (fin de choix.txt) : le banc avec un micro-lot de 1 × 2 048 tokens et un cumul de 10, pour les
+# tailles qui ne tiennent pas au micro-lot des sessions ; puis des lectures sur processeur, sans verdict.
+for size in "1536 18" "1024 36" "1536 24"; do
+  set -- $size
+  run croissance_63_${1}x${2}_lot1 3 $EVALS/croissance_63_${1}x${2}_lot1.json $PY -u $HERE/banc_croissance.py $1 $2 $EVALS/croissance_63_${1}x${2}_lot1.json 1 10
+done
+if [ ! -s $EVALS/apres_coup_63.json ]; then
+  say "début des lectures après coup (processeur)"
+  CUDA_VISIBLE_DEVICES='' $PY -u $HERE/apres_coup.py $EVALS/apres_coup_63.json A=$OUT/A B=$OUT/B > $EVALS/apres_coup_63.log 2>&1
+  say "fin des lectures après coup (code $?)"
+fi
 $PY -u $HERE/pretest.py bilan $EVALS/pretest_63.json > $EVALS/pretest_63_bilan.log 2>&1
 say "fin du bilan (code $?)"
 say "FINI"
