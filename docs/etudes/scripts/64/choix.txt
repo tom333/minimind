@@ -1,0 +1,106 @@
+Étude 64 — Le 2 Md creux : pré-tests P0 (processeur) et P1 (carte)
+Écrit le 9 décembre 2026 à 10:31, avant toute mesure de l'étude.
+
+Contexte. L'utilisateur, le 9 décembre : « reprenons notre modèle à 2Md, comment optimiser l'entraînement ? quelles
+sont les pistes ? quel serait l'architecture ? » ; proposition faite : un 2 Md creux, cœur 254M sur la carte (attention
++ FFN partagé, 1 024 × 18, FFN 3 264), 20 experts par couche (demi-FFN SwiGLU 1 024 × 1 632, 5 013 504 paramètres
+chacun ; 360 experts = 1 805M paramètres), routage top-1, maîtres et état d'AdamW en mémoire vive, copie int8 des
+experts envoyée à la carte, AdamW sur le processeur avec une mise à jour de retard ; plus les tables de n-grammes en
+mémoire vive. Puis : « lance P0 et P1 et en fonction, on lancera P2 » (accord pour ~5 min de carte, P1).
+P0 et P1 ne mesurent que des conditions de faisabilité et des plafonds ; la qualité d'entraînement du creux ne se
+mesure qu'en P2 (session de 4 h, nouvel accord, conception à expliquer avant le code).
+
+Repères communs.
+- Mise à jour de référence : celle des sessions de l'expert code, 20 480 tokens (2 × 2 048, cumul de 5 ; fiche 63).
+- Débit visé du creux : 9 000 tokens/s (haut de l'estimation 8 000 à 9 000 ; le plus exigeant pour cacher les
+  transferts et la mise à jour). Temps de carte par mise à jour T = 20 480 / 9 000 = 2,276 s.
+- Calcul actif par token du creux (hors embeddings, lus sans calcul) : corps du 250M 237,6M + un expert par couche
+  90,2M + couche de sortie 1 024 × V (V = 16 031 aujourd'hui : 16,4M), soit 344,2M.
+
+P0.a — Mise à jour des experts sur le processeur (docs/etudes/scripts/64/adamw_cpu.py ; processeur seul).
+Variantes, toutes avec la requantification int8 des experts (échelle par ligne, valeur absolue maximale) dans un
+tampon épinglé, qui fait partie du travail par mise à jour :
+  F32 : maîtres, gradients, moments m et v en float32 (torch.optim.AdamW, implémentation fusionnée processeur si elle
+        existe, sinon foreach) : 16 octets par paramètre + 1 (copie int8) ;
+  C10 : maîtres float32, gradients, m et v en bfloat16 (notre boucle par blocs) : 10 octets par paramètre + 1.
+Mesure à 1/8 et 1/4 de la masse des experts (45 et 90 experts), 5 fils (un cœur laissé à la boucle d'entraînement) ;
+médiane de 5 mises à jour après 2 d'échauffement ; temps par paramètre pris à 1/4, extrapolation linéaire valable si
+les deux tailles s'accordent à 15 % près (sinon mesure à 1/2 en C10 avant tout verdict).
+Mémoire : N_RAM = (mémoire disponible au début de la mesure − 2,1 Go de table de n-grammes de 537M paramètres, la
+taille de la fiche 46 qui porte l'essentiel du gain de la fiche 47 − 4 Go de marge) / octets par paramètre.
+Règle, fixée ici : N_max = min(T / temps par paramètre, N_RAM), pour la meilleure des deux variantes.
+  GO si N_max >= 1 805M (le creux prévu) ;
+  GO RÉDUIT si 900M <= N_max < 1 805M (experts par couche = partie entière de N_max / (18 × 5 013 504)) ;
+  NO-GO si N_max < 900M (moins de 10 experts par couche : la mise à jour sur le processeur ne tient pas à 20 480
+  tokens par mise à jour).
+Lectures sans verdict : 6 fils ; part de la requantification ; taille de mise à jour qui cache les 1 805M.
+
+P0.b — Un vocabulaire qui parle code (piste 4 ; docs/etudes/scripts/64/vocabulaire.py ; processeur seul).
+Textes : corpus de la session 2 de l'expert code (cache de tokens décodé ; le décodage octet par octet est exact).
+Apprentissage des vocabulaires : un échantillon de documents d'entraînement (graine 64) ; mesure : les 2 000
+documents de validation, jamais appris. Prose : validation du corpus fr65 (français et anglais séparés).
+  V0 : l'actuel (dataset/code/tokenizer_fr65_16k_code, 16 031 tokens) ;
+  V1 : 32 000 tokens appris sur le code seul, même prédécoupage (le plafond d'un vocabulaire neuf ; il oblige à
+       réapprendre les embeddings, donc incompatible avec un départ de nos poids) ;
+  V2 : l'actuel + K fusions apprises sur le code à la suite des siennes (BPE continué), K = 4 096, 8 192, 16 384 :
+       compatible avec nos poids (embeddings gardés, les nouveaux tokens se forment de leurs parties).
+Mesure : tokens par octet (UTF-8), plus bas = mieux. Facteur net d'une variante sur le code = (tokens V0 / tokens
+variante) × (calcul par token V0 / calcul par token variante), le calcul par token comptant la couche de sortie
+(1 024 × V).
+Règle, fixée ici, sur la meilleure V2 : GO si facteur net >= 1,3 ; FAIBLE si 1,1 <= facteur < 1,3 ; NO-GO sous 1,1.
+Lectures sans verdict : V1 (code et prose), facteur brut, prose de V2 (une fusion ajoutée ne peut pas allonger).
+
+P0.c — Les tables décident qui monte (piste 3 ; docs/etudes/scripts/64/tables_sures.py ; processeur seul).
+Tables de comptage (pas les tables apprises de la fiche 47, qui ne donnent pas de confiance) : suivant de chaque
+contexte de 1, 2 et 3 tokens, comptés sur 200M tokens d'entraînement (blocs de 1M tirés au hasard, graine 64). Pour
+un token de validation : le plus long contexte vu au moins 8 fois ; le token est « sûr » si le suivant le plus
+fréquent de ce contexte en fait au moins 95 %.
+Mesures sur la validation du corpus code : f, part des tokens sûrs ; p, part des sûrs où la table a raison ; L, part
+de la loss totale du modèle (la fusion, point de départ actuel ; fenêtres de 2 048) portée par les tokens sûrs.
+Débit si les tokens sûrs sautent les 9 couches du haut : F = 1 / (1 − f × 0,5 × 0,952), 0,952 étant la part des
+couches dans le calcul actif (327,8M sur 344,2M).
+Règle, fixée ici : GO si F >= 1,2, p >= 0,9 et L <= 0,10 ; FAIBLE si 1,1 <= F < 1,2 (mêmes conditions sur p et L) ;
+NO-GO sinon.
+Lectures sans verdict : seuils 0,9 et 0,99, au moins 2 et 32 occurrences, prose (250M au vocabulaire étendu,
+fenêtres de 340).
+
+P1 — Le lien entre mémoire vive et carte (docs/etudes/scripts/64/lien_pcie.py ; carte, budget 10 min).
+Lien annoncé : PCIe 3, 16 voies (15,75 Go/s théoriques par sens).
+Schéma testé : par mise à jour, les gradients des experts descendent (bfloat16, 3,61 Go) et leur nouvelle copie int8
+monte (1,81 Go). Mesure en mémoire épinglée, événements CUDA, médiane de 10 : blocs de 100 Mo montants (une couche
+d'experts int8) et de 200 Mo descendants (une couche de gradients), les deux sens à la fois, pendant qu'une boucle de
+calcul tourne sur la carte (produits bfloat16 du FFN partagé, 4 096 × 1 024 → 3 264 et retour).
+Temps de transfert par mise à jour t = 3,61 Go / débit descendant + 1,81 Go / débit montant (sommés : prudent).
+Ralentissement = durée de la boucle de calcul avec copies / sans − 1.
+Règle, fixée ici : GO si t <= 0,25 × T (0,57 s) et ralentissement <= 10 % ; GO SOUS CONDITION si t <= 0,5 × T
+(1,14 s) et ralentissement <= 10 % (les transferts doivent alors se faire couche par couche, en recouvrement) ;
+NO-GO sinon.
+Lectures sans verdict : chaque sens seul, blocs de 10, 100 et 200 Mo ; mémoire non épinglée (100 Mo) ; temps d'une
+couche d'experts (top-1 parmi 20, bfloat16, aller et retour) face à un FFN dense de même calcul actif (1 632) et au
+FFN partagé (3 264), à 4 096 et 20 480 tokens par micro-lot : le débit visé suppose des experts aussi efficaces que le
+dense, ce que la fiche 07 n'a pas vérifié (boucle lente, +48 % de temps).
+Portes : carte libre (moins de 1 500 Mio pris), avant 17 h (la carte sert ensuite à un autre projet).
+
+Ordre : P0.a (processeur au calme), P1 (carte), puis P0.b et P0.c. Résultats : out/evals/etude64_*.json, MLflow
+(expérience minimind-bench-debit, un run par pré-test), git.
+
+Ce que cette étude ne dit pas. Si le creux apprend plus vite à temps égal (seul P2 le dit). L'effet de m et v en
+bfloat16 sur la convergence. La qualité d'une sortie anticipée pour les tokens sûrs (piste 3). Si les embeddings
+formés de leurs parties s'apprennent vite (piste 4).
+
+Décision pour P2 : P0.a et P1 doivent être GO (ou GO RÉDUIT / GO SOUS CONDITION, qui fixent alors la taille et le
+schéma de transfert) ; P0.b et P0.c décident seulement si les pistes 4 et 3 entrent dans P2 ou viennent après.
+
+Ajout du 9 décembre à 10:37, APRÈS les mesures de P0.a et P1 (P1 : 9 s de carte) : hors règle, sans verdict.
+La lecture « couche d'experts » de P1 donne les experts 3,3 fois plus lents que le dense de même calcul à 20 480 tokens
+et 10 fois à 4 096. Cause probable, dans mon code et pas dans la méthode : les poids des 20 experts sont un seul
+tenseur découpé par expert, et le retour recrée un gradient pleine taille (20 experts) pour chaque découpe. La même
+lecture est refaite (python lien_pcie.py experts …, moins d'une minute de carte, dans le budget de P1) avec deux
+implémentations correctes : un tenseur par expert (même boucle), et des produits groupés à capacité fixe (1,25 fois
+la part moyenne, sans attente du processeur). Elle oriente la conception de P2, elle ne tranche rien.
+
+Ajout du 9 décembre à 10:49, AVANT tout résultat de P0.c (son passage est en cours ; aucun chiffre lu) : sur
+la remarque de la relecture, f et p sont aussi mesurés sur toute la validation (tables seules, pas de modèle :
+3,58M tokens de code, prose entière), en plus des 100 premières fenêtres (~115 documents). La règle de P0.c s'applique
+à f et p de toute la validation (F calculé avec ce f) ; L reste mesuré sur les 100 fenêtres, seules lues par le
+modèle. Si les deux mesures de f ou de p diffèrent de plus de 20 % (relatif), la fiche le dit.
