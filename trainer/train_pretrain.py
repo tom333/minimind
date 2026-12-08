@@ -656,6 +656,11 @@ if __name__ == "__main__":
             metrics['ternary_zero_frac'] = sum(stats) / len(stats)
         Logger(format_metrics(metrics) + (f"\nternaire : {metrics['ternary_zero_frac']:.1%} de zéros" if ternary_layers else ''))
         track(mlflow, 'log_metrics', {f'final_{k}': v for k, v in metrics.items()})
+        # fiche de fin de run, à côté des poids : lisible sans relire le journal (tableau « Modèles » des études) ;
+        # « heures » ne compte que ce processus : un run repris (--from_resume) n'y met que sa dernière session
+        with open(f'{args.save_dir}/{args.save_weight}_fiche.json', 'w') as f:
+            json.dump({'run': args.run_name, 'depart': args.from_weight, 'corpus': args.data_path, 'params_M': round(sum(p.numel() for p in model.parameters()) / 1e6, 1),
+                       'tokens': tokens_seen(stop_step), 'heures': round((time.time() - run_start) / 3600, 2), **metrics}, f, indent=1, ensure_ascii=False, default=float)
     if torch.cuda.is_available(): track(mlflow, 'log_metric', 'final_gpu_mem_go', torch.cuda.max_memory_allocated() / 2**30)
     track(mlflow, 'end_run')
     

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Lint du dépôt : hook pre-commit local (git config core.hooksPath .githooks) et étape de la CI.
+# Local d'abord : les commits restent souvent sans push, donc sans CI.
+set -euo pipefail
+ruff=.venv/bin/ruff; [ -x "$ruff" ] || ruff=ruff
+# erreurs réelles seulement (syntaxe, noms indéfinis) : le code hérité du projet d'origine garde ses imports inutilisés
+"$ruff" check --select E9,F63,F7,F82 model trainer corpus orchestration tests docs/etudes/scripts
+# complexité et bruit du diff (outil karpathy-coder) : avertit sans bloquer, s'il est installé
+gate="$HOME/.claude/hooks/karpathy-gate.sh"
+if [ -x "$gate" ]; then "$gate" || true; fi

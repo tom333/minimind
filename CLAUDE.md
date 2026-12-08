@@ -14,8 +14,17 @@ de tâches en arrière-plan, questions, résumés.
 
 ## Présentation des mesures
 
+Chaque compte rendu s'ouvre sur le gain obtenu, ou son absence, en une phrase de langage courant ;
+les tableaux et le détail technique viennent ensuite.
+
 Chaque valeur de mesure affichée (loss, précision, débit, mémoire, taux…) est accompagnée
 d'un repère qui permet de la juger : valeur cible ou plage attendue, références connues
 (hasard, baseline, meilleur résultat précédent), sens souhaité (plus bas / plus haut = mieux)
 et verdict (bon, moyen, mauvais, dans le bruit). Si aucune cible n'est connue, le dire
 explicitement plutôt que de laisser la valeur sans commentaire.
+
+## Repères
+
+- Modèles entraînés (départ, tokens, mesure finale, fichier de poids) : tableau « Modèles » en tête de
+  `docs/etudes/README.md`.
+- Runs en cours (progression, val_loss, fin estimée, VRAM) : `scripts/etat.py`, une ligne par run.

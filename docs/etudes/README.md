@@ -14,6 +14,29 @@ au même titre que les autres.
 - **Suivi** : chaque run est enregistré dans MLflow, chaque campagne dans une étude Optuna.
 - **Calcul** : depuis le 27 novembre, les produits de matrices des blocs passent en int8 par défaut sur carte Ampere (sans perte, −14 à −23 % de temps, fiche 31) ; `int8: ""` dans une étude rétablit le bf16 des fiches antérieures.
 
+## Modèles
+
+Les modèles qui ont servi de départ ou de livrable, du plus ancien au plus récent. Poids : chemins sous `out/`
+(non versionné). Les cumuls additionnent les sessions d'une même lignée ; une seule mesure par ligne, celle de sa fiche.
+
+| Modèle | Taille | Parti de | Entraînement | Mesure finale | Fiche | Poids |
+|---|---|---|---|---|---|---|
+| 71M de 8 h | 71M (8 × 768) | zéro | ~1 022M tokens, 7 h 54 | val_loss 2,967 | [30](30-terme-tokens-et-croissance.md) | `etude_fr-en-full/fr-en-full-t0_768.pth` |
+| 150M bilingue de 4 h (int8) | 148M (10 × 1 024) | zéro | 270M tokens, 3 h 33 | val_loss 2,983 | [31](31-entrainement-en-entiers.md) | `etude_int8-4h/int8-4h-t0_1024.pth` |
+| Expert français 150M | 148M (10 × 1 024) | zéro | 300M tokens de français, 3 h 50 | val_loss en français 2,743 (bilingue de 4 h : 2,838) | [32](32-experts-separes.md) | `etude_experts-4h/experts-4h-t0_1024.pth` |
+| Expert anglais 150M | 148M (10 × 1 024) | zéro | 150M tokens d'anglais, 4 h 17 (Kaggle, 2 T4) | val_loss en anglais 3,091 (bilingue de 4 h : 3,247) | [32](32-experts-separes.md) | `kaggle/out/experts-4h-en_1024.pth` |
+| 250M généraliste, session 1 | 254M (18 × 1 024) | zéro | 120M tokens, 2 h 44 | val_loss 3,155 | — (`trainer/etudes/base_250m_s2.yaml`) | absent |
+| 250M généraliste, session 2 | 254M (18 × 1 024) | session 1 | 160M tokens, 3 h 42 (280M et 6 h 26 cumulés) | val_loss 2,859 | [38](38-expert-code.md) | absent |
+| 250M au vocabulaire étendu | 254M, +31 tokens | session 2 | aucun : 31 lignes d'embedding ajoutées | — | [37](37-vocabulaire-du-code-et-paquets.md) | `experts/base-250m-s2-etendu_1024.pth` |
+| Expert exécution | 254M | vocabulaire étendu | 77M tokens (traces générées et code), 4,2 h (Kaggle, 2 T4) | 70 % de valeurs justes sur des traces de 41 à 80 étapes jamais vues | [39](39-expert-execution.md) | `kaggle_exec/out/expert-exec_1024.pth` |
+| Pivot conversationnel | 254M | vocabulaire étendu | 89 % d'une passe sur 137 253 conversations, 8 h (Kaggle, 2 T4) | loss des réponses 1,205 sur des conversations françaises tenues à part (avant : 2,685) | [40](40-pivot-conversation.md) | `kaggle_pivot/out/pivot-sft_1024.pth` |
+| Pivot ajusté à l'appel | 254M | pivot conversationnel | 24 000 conversations (~23M tokens), 42 min | 72 % de valeurs justes en assemblage (pivot seul : 24 %) | [41](41-passer-la-main.md) | `assemblage/pivot-appel_1024.pth` |
+| Expert code, session 1 | 254M | 250M, session 2 | 125M tokens (75 % Python), 3 h 30 (405M et 9 h 56 cumulés) | 0,598 bit/octet sur du code jamais lu (départ : 2,186) | [38](38-expert-code.md) | absent (variante étendue : `experts/expert-code-s1-etendu_1024.pth`) |
+| Expert code, session 2 | 254M | session 1, vocabulaire étendu | 140M tokens, 3 h 45 (545M et 13 h 41 cumulés) | 0,564 bit/octet sur du code jamais lu (SmolLM2-360M : 0,450) | [38](38-expert-code.md) | `etude_expert-code-250m-s2/expert-code-250m-s2-t0_1024.pth` |
+| Expert code Python-edu | 254M | expert code, session 2 | 180M tokens de Python-edu, 3 h 18 sur L4 Colab | HumanEval+ 4,9 % (avant : 1,2 % ; SmolLM2-360M : 9,8 %) | [43](43-expert-code-python-edu.md) | `experts/expert-code-edu-s1_1024.pth` |
+| Lignées des niches (8) | 254M chacune | expert code Python-edu | apprentissage de leurs réussites, 15 générations en 236 min | « corriger » : 63,6 % d'appels réussis sur 1 024 problèmes tenus à part (expert : 30,6 %) | [50](50-quatre-niches-de-taches.md) | `evolution/niches_s1_temoin{0..7}_1024.pth` |
+| **Fusion (point de départ actuel)** | 254M, float32 | expert Python-edu + acquis des 8 lignées | aucun gradient : 8 × 19 coefficients choisis par algorithme génétique, 233 min | 27,9 % de problèmes entièrement justes sur 1 024 tenus à part (ancêtre : 14,6 %) | [59](59-fusion-evolutive-des-acquis.md), adoptée en [61](61-fusion-jugee-sur-les-bogues.md) | `evolution/fusion_s1_meilleur_1024.pth` |
+
 ## Synthèse
 
 | # | Question | Résultat | Verdict |
