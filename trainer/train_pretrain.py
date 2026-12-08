@@ -195,6 +195,11 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
         if step % args.accumulation_steps == 0 or last_step:
             for opt in optimizers: scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            if dump_params and (dump_k := step // args.accumulation_steps - args.dump_muon_from) >= 0:  # étude 63 : ce que Muon reçoit
+                blob = {n: p.grad.float().cpu() for n, p in dump_params}
+                if dump_k == 0: blob.update({f'elan/{n}': optimizers[1].state[p]['momentum_buffer'].float().cpu() for n, p in dump_params})
+                torch.save(blob, f'{args.dump_muon_dir}/maj{dump_k:02d}.pt')
+                if dump_k + 1 == args.dump_muon_count: sys.exit(0)
 
             for opt in optimizers: scaler.step(opt)
             scaler.update()
@@ -363,6 +368,9 @@ if __name__ == "__main__":
     parser.add_argument("--muon_ns_steps", default=5, type=int, help="Itérations de Newton-Schulz de Muon (orthogonalisation de la mise à jour)")
     parser.add_argument("--muon_lr", default=0.02, type=float, help="LR de pointe de Muon (suit le même warmup/cosinus que l'AdamW)")
     parser.add_argument("--packing", default=0, type=int, choices=[0, 1], help="Sequence packing : blocs pleins sans padding (0=non, 1=oui)")
+    parser.add_argument("--dump_muon_dir", default="", type=str, help="Étude 63 : dossier où écrire les gradients reçus par Muon (15 matrices), puis arrêt ; vide = non")
+    parser.add_argument("--dump_muon_from", default=60, type=int, help="Avec --dump_muon_dir : première mise à jour écrite")
+    parser.add_argument("--dump_muon_count", default=25, type=int, help="Avec --dump_muon_dir : nombre de mises à jour consécutives écrites")
     parser.add_argument("--max_tokens", default=0, type=int, help="Budget de tokens traités (batch_size*max_seq_len par step) ; 0 = epochs complètes")
     parser.add_argument("--patch_size", default=1, type=int, help="Entraînement par paquets (Patch-Level Training, Shao et al. 2025) : au début, le modèle lit le texte par paquets de K tokens (moyenne de leurs embeddings) et prédit les K tokens du paquet suivant ; 1 = désactivé")
     parser.add_argument("--patch_ratio", default=0.667, type=float, help="Avec --patch_size : part du budget --max_tokens lue par paquets, au début ; le reste est lu token par token")
@@ -546,6 +554,10 @@ if __name__ == "__main__":
             from trainer.muon import MuonAdamW
             optimizers.append(MuonAdamW([{'params': core_params, 'use_muon': True, 'lr_ratio': args.muon_lr / args.learning_rate, 'weight_decay': args.weight_decay, 'lr': args.muon_lr}]))
         Logger(f'Muon : {sum(p.numel() for p in muon_params) / 1e6:.1f}M params (+ {sum(p.numel() for p in core_params) / 1e6:.1f}M en noyaux BTT) ; AdamW : {sum(p.numel() for p in decay + no_decay) / 1e6:.1f}M params')
+    # étude 63 : q/v/o/up/down de la première couche, de celle du milieu et de la dernière
+    dump_layers = [f'layers.{i}.' for i in (0, args.num_hidden_layers // 2, args.num_hidden_layers - 1)]
+    dump_params = [(n, p) for n, p in model.named_parameters() if args.dump_muon_dir and any(k in n for k in dump_layers) and n.endswith(('q_proj.weight', 'v_proj.weight', 'o_proj.weight', 'up_proj.weight', 'down_proj.weight'))]
+    if dump_params: os.makedirs(args.dump_muon_dir, exist_ok=True)
     
     mlflow = None
     if args.use_mlflow and is_main_process():

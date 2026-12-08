@@ -1,0 +1,105 @@
+Étude 63 — Les deux murs de la croissance, mesurés ; pré-test du « départ à chaud » sur de vraies mises à jour
+Écrit le 9 décembre 2026 à 00:24:01, avant toute mesure de l'étude sur la carte (seul un pré-test sur matrices
+synthétiques a tourné, sur processeur, le 8 décembre).
+
+Contexte. L'utilisateur, le 8 décembre : « peu importe les jeux de données d'entrainement, la limite reste la vitesse
+d'entrainement […] le vrai problème est là » ; « 250M n'est pas un objectif, c'est un point de départ, un étalonnage.
+La limite supérieure n'est pas définie » ; « Avant, comment franchir les 2 murs connus ? » ; « Ne te limite pas aux
+solutions publiées, on peut trouver les nôtres, plus performantes ». Par la loi de la fiche 30, la vitesse paie
+surtout en taille ; deux murs s'opposent à la taille sur la RTX 3060 : le coût fixe de l'optimiseur à chaque mise à
+jour (mur 1 ; il croît comme paramètres × largeur, à diviser par les tokens lus par mise à jour) et la mémoire
+(mur 2 ; 12 octets par paramètre estimés). Accord du 9 décembre (« GO ») : environ 30 min de carte pour le banc de
+croissance et le pré-test sur de vraies matrices, Muon contre Dion2 contre notre piste 1.
+
+Questions.
+A. Où sont les deux murs, mesurés et non estimés ?
+B. Notre « départ à chaud » orthogonalise-t-il les vraies mises à jour du 250M aussi bien que Muon, pour moins de la
+   moitié de son coût ?
+Facteur visé : franchir le mur 1 demande un optimiseur environ 10 fois moins cher (pour qu'il reste une petite part
+du pas à une largeur de 2 048 et une mise à jour tous les 4 096 tokens) ; le plancher pour mériter une course à temps
+égal est 2.
+
+1. Banc de croissance (docs/etudes/scripts/63/banc_croissance.py ; une carte, sans verdict). Tailles, largeur ×
+   couches : 1 024 × 18 (le 250M), 1 024 × 36, 1 536 × 18, 1 536 × 24, 2 048 × 20 ; vocabulaire 16 031. Conditions
+   des sessions réelles : micro-lots de 2 × 2 048 tokens, produits en entiers 8 bits, bfloat16, torch.compile, Muon
+   (matrices des blocs) + AdamW (le reste), cumul de 5. Un processus par taille. Après 2 mises à jour d'échauffement,
+   sur 4 mises à jour : temps d'un micro-pas (aller + retour), temps d'une mise à jour (écrêtage + optimiseurs),
+   mémoire (poids seuls ; après une mise à jour, gradients rendus ; maximum). Une taille qui ne tient pas en mémoire
+   est notée telle quelle, avec l'étape où elle casse.
+
+2. Vraies mises à jour (trainer/train_pretrain.py --dump_muon_dir). Modèle : l'expert code 250M en fin de session 2
+   (out/etude_expert-code-250m-s2/expert-code-250m-s2-t0_1024.pth, 13 h 41 cumulées), en régime établi — pas le
+   début de la session 2, où le vocabulaire venait d'être étendu. Corpus : celui de la session 2 (cache de tokens),
+   ordre neuf (graine 47). Recette de la session 2 (Muon 0,003, AdamW 2e-4, decay 0,1, fenêtre 2 048, lots de 2),
+   calendrier raccourci pour que l'échauffement finisse à la 15e mise à jour : les mises à jour écrites sont au taux
+   de pointe. L'élan part de zéro ; à la 60e mise à jour il a 95 % de sa masse.
+   Deux régimes : A, cumul de 5 (20 480 tokens par mise à jour, celui des sessions) ; B, cumul de 1 (4 096 tokens
+   par mise à jour, le régime que le mur 1 rend trop cher aujourd'hui ; même taux, non réglé).
+   Écrit : pour 15 matrices (q_proj, v_proj, o_proj, up_proj, down_proj des couches 0, 9 et 17 ; formes 1 024 × 1 024,
+   512 × 1 024, 3 264 × 1 024, 1 024 × 3 264), le gradient reçu par Muon (après écrêtage) aux mises à jour 60 à 84,
+   et l'élan juste avant la 60e. La matrice que Muon orthogonalise (élan de Nesterov) est reconstruite comme dans
+   torch/optim/_muon.py.
+
+3. Référence exacte. Le facteur orthogonal de chaque mise à jour, par décomposition en valeurs singulières en
+   64 bits, sur processeur. Qualité d'une méthode = cosinus (produit scalaire normalisé) entre ce qu'elle rend et ce
+   facteur ; 1 = parfait, plus haut = mieux.
+
+4. Méthodes (docs/etudes/scripts/63/pretest.py ; tout en bfloat16 sur la carte, comme en entraînement).
+   Muon à k itérations, k = 1 à 5 : la fonction de PyTorch utilisée en entraînement. 5 = le standard ; 4 = le seuil
+   (fiche 31 : 4 itérations sans perte mesurable en entraînement, 3,459 contre 3,463 ; 3 itérations : +0,016).
+   Départ à chaud : à une mise à jour de rafraîchissement t0, Muon standard, en gardant le produit P de ses cinq
+   polynômes (matrice carrée du côté court), tel que X = P·U. À la mise à jour t0 + j : X0 = P(t0)·U(t0 + j), puis
+     « 0 itération » : rien d'autre ;
+     « 1 itération » : une garde (si la plus grande valeur singulière de X0, estimée par 6 itérations de puissance,
+     dépasse 1,1, tout est ramené à 1,1), puis une itération quintique convergente, coefficients (15, −10, 3)/8.
+   t0 = mises à jour écrites n° 0, 4, 8 ; âges j = 1, 2, 4, 8, 16. Par régime et par âge : 45 valeurs (15 matrices
+   × 3 départs).
+
+5. Règle, fixée ici.
+   Une variante « tient à l'âge j » si, dans chacun des deux régimes, la médiane de ses 45 cosinus est au moins
+   celle de Muon à 4 itérations et leur 10e centile au moins celui de Muon à 4 itérations (mêmes matrices, mêmes
+   instants). Période tenue K = 1 + le plus grand âge mesuré j tel que tous les âges mesurés jusqu'à j tiennent
+   (K = 1 : aucun).
+   Coût d'une période K = (1 rafraîchissement + (K − 1) départs à chaud) / K, en temps mesuré sur la 3060 d'un pas
+   d'optimiseur complet par matrice (élan, orthogonalisation, decay, ajout aux poids), sommé sur les 126 matrices du
+   250M (18 couches × [2 de 1 024 × 1 024, 2 de 512 × 1 024, 3 de 3 264 × 1 024]) ; médiane de 20 répétitions.
+   RÉUSSI si une des deux variantes tient une période K >= 2 dont le coût mesuré est au plus 50 % de celui de Muon
+   standard : une course à temps égal est alors proposée (elle demande un nouvel accord).
+   ÉCHEC sinon : la piste 1 est écartée sous cette forme, pas de course.
+
+6. Lectures sans verdict.
+   - Spectre des vraies mises à jour (plus grande valeur singulière sur la médiane ; part des valeurs singulières
+     sous 1/485 de la norme, que 5 itérations de Muon ne remontent pas) ; part du gradient frais dans la mise à
+     jour ; cosinus entre mises à jour successives, entre gradients successifs, entre gradient et élan.
+   - Ne rien recalculer : cosinus entre le facteur exact à t0 et celui à t0 + j.
+   - P exact (par décomposition, en 32 bits) à la place du P de Muon : c'est le pré-test synthétique du 8 décembre.
+   - 32 bits au lieu de bfloat16 ; une itération aux coefficients de Muon au lieu de la quintique convergente ;
+     âge 0 (ce que le cumul de P perd à lui seul).
+   - Muon à 1, 2, 3 itérations (2 itérations = la classe de coût du départ à chaud à 1 itération).
+   - Coût d'un pas de type Dion2 (ma lecture d'arXiv 2512.16928, pas leur code : une fraction α des lignes du côté
+     court choisie par norme l1, Newton-Schulz sur la sous-matrice, mise à jour creuse), α = 1/2, 1/4, 1/8 ; part de
+     la masse de l'élan dans les lignes choisies. Le coût seulement.
+   - Par forme de matrice (carrée, 512 × 1 024, 1 024 × 3 264).
+
+7. Ce que cette étude ne dit pas. La qualité d'entraînement (seule une course à temps égal la donne : deux méthodes
+   au même cosinus peuvent ne pas se valoir, l'erreur de Muon est une erreur de bande, celle du départ à chaud
+   contient une rotation). La qualité de Dion2 (son retour d'erreur n'existe pas sur des matrices figées). Les pistes
+   3 (mises à jour à la demande) et 4 (blanchiment dans le modèle). Les conceptions pour le mur 2 (maîtres 16 bits,
+   maîtres hors carte) : le banc mesure le mur, il n'essaie pas de le franchir.
+
+8. Budget : 30 min de carte. Ordre : vidages A puis B, banc de croissance par taille croissante, passe carte du
+   pré-test ; la décomposition exacte tourne sur processeur, carte rendue. Résultats dans MLflow
+   (minimind-bench-debit) et dans git.
+
+Ajouts du 9 décembre à 00:35:41, après relecture du code et toujours avant toute mesure sur la carte.
+- Point 5, coût : la médiane porte sur 20 séries de 10 pas enchaînés (la carte n'est attendue qu'en fin de série,
+  comme en entraînement), et non sur 20 pas attendus un à un, qui auraient surestimé les pas les plus courts.
+- Point 6, lecture ajoutée : l'échelle de ce que rend chaque méthode (sa norme rapportée à celle du facteur exact) ;
+  le cosinus ne la voit pas, et une dérive d'échelle change le pas effectif.
+- Point 6, précision : la « masse dans les lignes choisies » est mesurée sur la mise à jour que Muon orthogonalise
+  (élan de Nesterov), pas sur l'élan propre à Dion2, qui s'accumule autrement.
+- Point 8, ordre : vidages A et B, décomposition exacte (processeur), passe carte du pré-test, puis banc de
+  croissance par taille croissante — le pré-test ne peut plus être sauté faute de budget ; ce sont les plus grandes
+  tailles du banc qui le seraient.
+- Point 1, unité : la mémoire est donnée en Gio (la carte : 12 288 Mio = 12 Gio, dont environ 1 Gio pris par
+  l'affichage).
