@@ -27,6 +27,9 @@ Usage : cd trainer && python verifier.py humaneval|mbpp [--k 10] [--device cuda]
                                                           (énoncés de plus de 1 792 tokens seulement, dont le modèle ne
                                                            lit que les 1 792 derniers ; les programmes notés gardent
                                                            l'énoncé entier)
+        python verifier.py bogues --k 100 --batch 96 --max_new 512 --problems ../docs/etudes/scripts/62/paires.txt …
+                                                          (les seuls problèmes listés, un identifiant par ligne : les
+                                                           paires de marches de l'étude 62)
 """
 
 import argparse
@@ -189,6 +192,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0, help="--batch : graine des tirages (une autre graine donne d'autres tirages des mêmes énoncés)")
     parser.add_argument("--rope", default="", help="tables RoPE à la place de celles de l'expert : génome écrit par trainer/genes_rope.py (.json) ou schéma connu (identite, pi, ntk, yarn : allongement ×4), pour tous les problèmes : avec --min_tokens 1793, les seuls énoncés longs (étude 60) ; réponse gloutonne réécrite")
     parser.add_argument("--min_tokens", type=int, default=0, help="seulement les problèmes dont l'énoncé a au moins ce nombre de tokens (sans BOS) ; 0 : tous")
+    parser.add_argument("--problems", default="", help="fichier d'identifiants, un par ligne : seulement ces problèmes, dans l'ordre du banc (étude 62) ; vide : tous")
     parser.add_argument("--window", type=int, default=0, help="le modèle ne lit que les --window derniers tokens de son texte (énoncé, et fonctions de --retrieve) ; les programmes notés gardent l'énoncé entier ; réponse gloutonne réécrite ; 0 : tout")
     parser.add_argument("--mlflow_experiment", default="minimind-evolution", help="expérience MLflow du run --name (serveur MINIMIND_MLFLOW_URI) ; vide : pas de suivi")
     args = parser.parse_args()
@@ -260,6 +264,12 @@ if __name__ == "__main__":
                         "greedy": b["completion"],
                     }
                 )
+    if args.problems:  # liste fixée d'avance ; un identifiant absent du banc est une erreur
+        keep = set(open(args.problems, encoding="utf-8").read().split())
+        unknown = keep - {p["id"] for p in probs}
+        if unknown:
+            parser.error(f"--problems : {len(unknown)} identifiants absents du banc {args.bench}, dont {min(unknown)}")
+        probs = [p for p in probs if p["id"] in keep]
     if args.min_tokens:  # énoncés longs seulement
         probs = [p for p in probs if len(tok(p["prompt"], add_special_tokens=False).input_ids) >= args.min_tokens]
     probs = probs[: args.limit] if args.limit else probs

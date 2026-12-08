@@ -1,0 +1,48 @@
+Étude 62 — La carte : ce que le modèle fait seul, ce que la recherche trouve en plus
+Écrit le 8 décembre 2026 à 13:59:54, avant toute mesure de l'étude (rien n'a tourné sur la carte pour elle).
+
+Contexte. Fiche 61 : NO-GO, les acquis des lignées de la fiche 50 sont épuisés pour la correction de bogues.
+L'utilisateur : « encore une fois j'ai un doute sur la méthode, on avance à l'aveugle, on fait des minis modifications
+pour des minis gains ». Proposition : dresser la carte avant de construire. Accord du 8 décembre : « go pour la carte,
+et la percée est sur le modèle, pas ce qui l'entoure. le livrable final est le modèle ».
+
+Question. Sur les vrais cas, combien la recherche (des tirages notés par les tests) trouve-t-elle au-delà de la
+réponse du modèle seul ? C'est le carburant d'une boucle où le modèle apprend de ce que la recherche trouve
+(apprentissage sur ses réussites, gardé le 7 décembre) : en un tour, une telle boucle ne porte pas le modèle seul
+au-delà de ce que la recherche trouve. Et, pour les bogues, quelle étape bloque : trouver la fonction, ou la corriger ?
+
+1. Modèle : la fusion de l'étude 59 (out/evolution/fusion_s1_meilleur_1024.pth), point de départ adopté (fiche 61).
+   L'expert (repère) n'est pas mesuré aujourd'hui.
+2. Cas et tâches :
+   bogues  : 60 paires de marches (docs/etudes/scripts/62/paires.txt, 120 tâches du banc « bogues ») : les 60
+             premières, dans l'ordre du banc, des 270 paires où les deux marches portent sur la même fonction et le
+             même fichier bogué, énoncés de 1 792 tokens au plus, et où le test de marche 2 n'appelle pas la coupable
+             elle-même. Marche 1 : la coupable est désignée (l'énoncé finit par sa signature) ; marche 2 : elle est à
+             trouver (l'énoncé finit par « def »).
+   modules : les 100 premiers problèmes du banc « une fonction dans un vrai module » (ceux de l'étape 1).
+   données : les 100 premières tâches de la niche « analyse de données » (corpus/donnees.py).
+3. Écriture : la réponse gloutonne (le modèle seul) et 100 tirages par tâche (température 0,8, top-p 0,95 ; écriture
+   par lots, bfloat16) ; 512 tokens au plus (bogues), 256 (modules, données). Tous les candidats sont notés sur les
+   tests cachés.
+4. Mesures, par cas : réponses gloutonnes justes (le modèle seul) ; pass@k sans biais, k = 1, 10, 100 (Chen et al.
+   2021, sur les 100 tirages) ; frontière = tâches que la réponse gloutonne rate et qu'un tirage au moins réussit (ce
+   qu'une boucle peut apprendre) ; réserve = tâches réussies par l'un des 101 candidats / tâches réussies par la
+   réponse gloutonne.
+5. Règle de décision (carburant), par cas (bogues : les 120 tâches des deux marches réunies) :
+   GO si les tâches réussies par l'un des 101 candidats atteignent 3 × max(réponses gloutonnes justes, 1 % des tâches)
+   ET si la frontière atteint 10 % des tâches.
+   Raisons : la percée se juge sur le modèle seul ; un tour de boucle ne dépasse pas ce que la recherche trouve, donc
+   un gain ×3 sur la réponse gloutonne demande une réserve ×3 au moins ; 10 % de frontière donnent au moins 80 tâches à
+   apprendre dans une réserve de 800 (niche « bogues » : 827 tâches).
+   NO-GO pour un cas : à ce budget de recherche, ce que la fusion sait déjà est le plafond de ce cas ; une boucle n'y
+   apprendrait presque rien.
+   Ce n'est pas le critère de percée lui-même, à fixer avec l'utilisateur avant toute boucle.
+6. Lectures sans verdict : marche 1 contre marche 2 sur les mêmes paires (glouton ; un candidat juste au moins ; test
+   du signe) ; localisation en marche 2 (candidats qui nomment la coupable, ou la fonction du test qui échoue ;
+   réussite des tirages qui nomment la coupable, face à celle des tirages de marche 1) ; forme des courbes pass@k ;
+   frontière par nombre de tirages justes (1 ; 2 à 9 ; 10 et plus).
+7. Non couvert aujourd'hui (carte rendue à 17 h) : énoncés de plus de 1 792 tokens, 1 000 tirages, l'expert. Ordre des
+   passes : bogues, modules, données ; une passe dont la durée de carte prévue dépasse 17 h est sautée.
+8. Sorties : out/evals/carte_bogues_fusion.jsonl, carte_modules_fusion.jsonl, etalonnage_donnees_carte_fusion.json,
+   carte_62.json ; MLflow, expérience minimind-evolution : runs du même nom.
+   Lancement : FIN=1700 MODELES=fusion bash docs/etudes/scripts/62/lancer.sh (journal out/nuit/etude62.log).
