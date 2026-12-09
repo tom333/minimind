@@ -89,3 +89,13 @@ LECTURES PRÉVUES, SANS VERDICT. Elles ne changent ni la règle ni le verdict ; 
   départ, et des dimensions ajoutées à zéro ne prenaient que 10 % de l'avantage de taille en 2 297 mises à jour. Le creux
   n'a ici que 30M tokens et 1 481 mises à jour, avec des experts dont la sortie part de zéro. Un NO-GO serré ne dira donc
   pas si la capacité ajoutée paie à plus long terme.
+
+AJOUT DU 9 DÉCEMBRE À 21:36, AVANT LA FIN DU CREUX (deux évaluations intermédiaires sont écrites dans son journal, non lues)
+LECTURES PRÉVUES SUR LES POIDS SAUVÉS DU CREUX, SANS VERDICT, sur le processeur. Hypothèse lue dans la fiche 30, à
+vérifier : des experts qui partent clones (gate/up : une moitié du FFN, à 1 % de bruit près) et muets (down nul)
+démarrent lentement ; au départ, gate/up ne reçoivent aucun gradient (il passe par down) et down apprend à lire des
+signaux que le FFN partagé lit déjà.
+- Différenciation : similarité cosinus moyenne des gate/up entre experts partis de la même moitié, à la fin (≈ 1 au
+  départ) ; déplacement relatif de gate/up depuis leur moitié d'origine (le bruit de départ, non sauvé, est négligé).
+- Voix des experts : norme de down de chaque expert rapportée à celle du down du FFN partagé, et part de la sortie des
+  experts dans celle du bloc sur quelques fenêtres de validation.
