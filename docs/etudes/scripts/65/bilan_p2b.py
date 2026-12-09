@@ -1,6 +1,6 @@
 """Étude 65, P2b — bilan du test creux / dense (règles : choix.txt).
 
-    python bilan_p2b.py DOSSIER SORTIE.json
+    python bilan_p2b.py DOSSIER SORTIE.json [ÉTUDE]        (ÉTUDE : 65 par défaut, 66 pour le creux optimisé)
 
 Lit les journaux horodatés de lancer_p2b.sh. Pour chaque run : courbe de val_loss en fonction du temps de calcul
 d'entraînement (évaluations retirées : chacune dure de la ligne du pas qui la précède à la ligne de sa val_loss), débit
@@ -32,8 +32,10 @@ def read(path, tokens):
             out["ram_max_Go"] = int(m[1]) * 1024 / 1e9
         elif m := re.search(r"creux : ([\d.]+)% de tokens en surnombre, expert le plus chargé ×([\d.]+)", text):
             out["surnombre_pct"], out["charge_max"] = float(m[1]), float(m[2])
-    if not curve or "carte_max_Gio" not in out:
-        out["erreur"] = "run non fini : pas d'évaluation finale"
+        elif "arrêt programmé" in text:  # coupé par --max_hours : cosinus inachevé, sans évaluation finale
+            out["erreur"] = "run coupé par max_hours : pas d'évaluation finale"
+    if "erreur" in out or not curve or "carte_max_Gio" not in out:
+        out.setdefault("erreur", "run non fini : pas d'évaluation finale")
         return out
     (k0, t0), (k1, t1) = steps[0], steps[-1]
     between = sum(p["fin"] - p["debut"] for p in curve if t0 <= p["debut"] and p["fin"] <= t1)
@@ -50,6 +52,7 @@ def read(path, tokens):
 
 def main():
     folder, out_path = sys.argv[1], sys.argv[2]
+    study = sys.argv[3] if len(sys.argv) > 3 else "65"
     report = {name: read(f"{folder}/{name}.log", tokens) for name, tokens in RUNS.items() if os.path.exists(f"{folder}/{name}.log")}
     creux, dense = report.get("p2b-creux", {}), report.get("p2b-dense", {})
     if "val_loss_finale" in creux and "val_loss_finale" in dense:
@@ -67,7 +70,7 @@ def main():
     sys.path.append(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "trainer"))
     from evolution import track, tracker
 
-    mlflow = tracker("minimind-pretrain", "etude65-p2b-bilan", {"bruit": BRUIT}, {"etude": "65", "verdict": report["verdict"]})
+    mlflow = tracker("minimind-pretrain", f"etude{study}-p2b-bilan", {"bruit": BRUIT}, {"etude": study, "verdict": report["verdict"]})
     track(mlflow, "log_metrics", {f"{k}_{name}": v for name, r in report.items() if isinstance(r, dict) for k, v in r.items() if isinstance(v, float)})
     track(mlflow, "end_run")
 

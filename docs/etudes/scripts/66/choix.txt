@@ -56,3 +56,23 @@ Configuration de la remesure de P2a : parmi les 5 configurations chronométrées
 total par mise à jour est le plus bas et dont le pic de la carte est d'au plus 10 Gio ; la même configuration pour le
 creux à 10 experts. Le dense est remesuré avec les options de l'étude 65. Options du trainer : --expert_int8,
 --expert_compile, --recompute (trainer/train_pretrain.py).
+
+AJOUT DU 9 DÉCEMBRE À 19:01, AVANT P2b (aucun run de P2b lancé)
+P2b suit la règle de l'étude 65 (choix.txt de 65, section P2b), inchangée, avec le creux de la remesure : 20 experts et
+les options choisies par la règle de 18:09 (--recompute 18 --expert_compile blocs --expert_int8 1, lues dans
+out/evals/etude66_leviers.json). Les budgets en tokens sont tirés des débits de la remesure (out/evals/etude66_p2a.json)
+par le même calcul qu'à l'étude 65 : 30 330 880 tokens pour le creux (1 h 30 à 5 617 tokens/s, 1 481 mises à jour,
+une évaluation toutes les 493), 99 491 840 pour le dense (2 h 30 à 11 056 tokens/s, 24 290 pas, une évaluation tous les
+4 858). Même départ (la Fusion), mêmes données, même graine (65), même validation. Créneau donné par l'utilisateur :
+après 20:30. Chaque run attend la carte libre (moins de 1 500 Mio pris) et ne part que s'il peut finir avant 6:30 (veille
+LocalAI de 6:40). Lanceur : docs/etudes/scripts/66/lancer_p2b.sh ; bilan : docs/etudes/scripts/65/bilan_p2b.py.
+
+AJOUT DU 9 DÉCEMBRE À 19:05, AVANT P2b (après relecture du lanceur, aucun run lancé)
+- Un run coupé par son garde-fou max_hours n'a pas fini son cosinus ni fait d'évaluation finale : le bilan le compte
+  comme un run non fini, donc pas de verdict (règle de l'étude 65). Avant cet ajout, sa dernière évaluation
+  intermédiaire aurait servi de val_loss finale.
+- L'intervalle des journaux est le diviseur de l'intervalle d'évaluation le plus proche de celui de l'étude 65 (29 pas
+  pour le creux au lieu de 50, 347 pour le dense au lieu de 250) : chaque évaluation suit une ligne de pas, et sa durée
+  se retire exactement du temps de calcul (lecture sans verdict).
+- Un run ne part que s'il peut finir avant 6:30 même s'il va jusqu'à son garde-fou : 125 et 197 min prévues au lieu de
+  115 et 170.
