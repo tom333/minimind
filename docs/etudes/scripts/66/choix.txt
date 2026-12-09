@@ -76,3 +76,16 @@ AJOUT DU 9 DÉCEMBRE À 19:05, AVANT P2b (après relecture du lanceur, aucun run
   se retire exactement du temps de calcul (lecture sans verdict).
 - Un run ne part que s'il peut finir avant 6:30 même s'il va jusqu'à son garde-fou : 125 et 197 min prévues au lieu de
   115 et 170.
+
+AJOUT DU 9 DÉCEMBRE À 19:48, AVANT TOUT RÉSULTAT DE P2b (file en attente de 20:30, aucun run lancé)
+LECTURES PRÉVUES, SANS VERDICT. Elles ne changent ni la règle ni le verdict ; elles servent à lire la forme du résultat.
+- Experts éteints : val_loss du creux final quand la sortie des experts est mise à zéro (mêmes poids, même validation).
+  L'écart avec sa val_loss finale mesure ce que les experts apportent après 1 h 30.
+- Gain de chaque run depuis le départ : val_loss finale moins celle de la remesure de P2a après 40 mises à jour (creux
+  1,0766 ; dense 1,0742), faute de mesure de la Fusion avant toute mise à jour sur cette validation.
+- Pente du dense : écart entre ses deux dernières évaluations (79,6M et 99,5M tokens), pour savoir s'il progresse encore
+  sur ce code.
+- Limite connue avant le run (fiche 30) : après un redémarrage, la moitié de 50M tokens servait à revenir au point de
+  départ, et des dimensions ajoutées à zéro ne prenaient que 10 % de l'avantage de taille en 2 297 mises à jour. Le creux
+  n'a ici que 30M tokens et 1 481 mises à jour, avec des experts dont la sortie part de zéro. Un NO-GO serré ne dira donc
+  pas si la capacité ajoutée paie à plus long terme.
