@@ -383,6 +383,8 @@ if __name__ == "__main__":
     parser.add_argument("--expert_threads", default=4, type=int, help="Avec --experts : fils du processeur pour leur mise à jour")
     parser.add_argument("--recompute", default=0, type=int, help="Nombre de blocs (les premiers) dont les activations sont recalculées au retour")
     parser.add_argument("--loss_chunk", default=0, type=int, help="Loss par tranches de N positions, logits jamais entiers en mémoire ; 0 = d'un bloc")
+    parser.add_argument("--expert_int8", default=0, type=int, choices=[0, 1], help="Avec --experts : produits des experts en int8 (étude 66)")
+    parser.add_argument("--expert_compile", default="modules", choices=["modules", "blocs"], help="Avec --experts : compiler attention et FFN seuls, ou les blocs entiers (étude 66)")
     parser.add_argument("--patch_ratio", default=0.667, type=float, help="Avec --patch_size : part du budget --max_tokens lue par paquets, au début ; le reste est lu token par token")
     parser.add_argument("--val_docs", default=2000, type=int, help="Nb de documents (fin du fichier) réservés à la validation ; 0 = pas de validation")
     parser.add_argument("--eval_interval", default=500, type=int, help="Intervalle (steps) d'évaluation de la val_loss")
@@ -449,6 +451,7 @@ if __name__ == "__main__":
     model.model.recompute, model.loss_chunk = args.recompute, args.loss_chunk
     assert not args.loss_chunk or not (args.count_cache or args.teacher or args.teacher_cache or args.ngram_surprise or args.objective != 'ar'), "--loss_chunk : ces chemins lisent res.logits"
     creux = None
+    assert args.experts or not (args.expert_int8 or args.expert_compile == 'blocs'), "--expert_int8, --expert_compile blocs : avec --experts"
     if args.experts:  # étude 65 : le creux, experts en mémoire centrale
         assert args.accumulation_steps == 1 and not (args.save_resume or args.from_resume or dist.is_initialized()), "--experts : un micro-lot par mise à jour, sans reprise, une seule carte"
         # des processus de chargement, créés par fork après les experts, garderaient une copie de leur état à chaque
@@ -458,8 +461,8 @@ if __name__ == "__main__":
         # de mise à l'échelle) ; les sauvegardes intermédiaires n'emporteraient pas les experts
         assert args.dtype == 'bfloat16' and args.objective == 'ar' and args.patch_size == 1 and not args.loop_layers, "--experts : bf16, objectif ar, sans paquets ni boucle"
         assert not (args.save_best or args.snapshot_interval or args.lr_schedule == 'wsd'), "--experts : pas de sauvegarde intermédiaire (_best, _pas, _tronc)"
-        from model.creux import Creux
-        creux = Creux(model, args.experts, weight_decay=args.weight_decay, threads=args.expert_threads)
+        from model.creux import Creux, compile_blocks
+        creux = Creux(model, args.experts, weight_decay=args.weight_decay, threads=args.expert_threads, int8=bool(args.expert_int8))
         Logger(f'Creux : {args.experts} experts par bloc, {creux.numel() / 1e6:.0f}M paramètres en mémoire centrale')
     ngram_table = None
     if args.ngram_table_rows:  # grande table hors du modèle (model/ngram.py:NgramTable), lue et mise à jour par la boucle
@@ -633,7 +636,9 @@ if __name__ == "__main__":
         for m in ternary_layers: m.lam.fill_(0.0)
     # ========== 7. 编译和分布式包装 ==========
     if args.use_compile == 1:
-        if creux:  # bloc par bloc : la couche d'experts (copies, flux) reste hors des graphes compilés
+        if creux and args.expert_compile == 'blocs':  # blocs entiers, coupés à la couche d'experts (étude 66)
+            compile_blocks(model)
+        elif creux:  # attention et FFN seuls : la couche d'experts (copies, flux) reste hors des graphes compilés
             for block in model.model.layers:
                 block.self_attn.compile()
                 block.mlp.compile()

@@ -14,6 +14,7 @@ import functools
 import hashlib
 import os
 import subprocess
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import torch
@@ -63,10 +64,14 @@ def adamw_requant(p, g, m, v, q, s, decay, step, bc2_sqrt, threads):
 
 
 def _pinned(shape, dtype):
-    """Mémoire centrale épinglée à la taille exacte : les copies avec la carte se font sans bloquer le processeur."""
+    """Mémoire centrale épinglée à la taille exacte : les copies avec la carte se font sans bloquer le processeur.
+    Désenregistrée quand le tenseur disparaît : sinon le creux suivant du même processus, alloué à la même adresse, ne
+    peut plus l'enregistrer."""
     t = torch.zeros(shape, dtype=dtype)
-    err = torch.cuda.cudart().cudaHostRegister(t.data_ptr(), t.numel() * t.element_size(), 0)
-    assert err == torch.cuda.cudart().cudaError.success, f"cudaHostRegister : {err}"
+    cudart = torch.cuda.cudart()
+    err = cudart.cudaHostRegister(t.data_ptr(), t.numel() * t.element_size(), 0)
+    assert err == cudart.cudaError.success, f"cudaHostRegister : {err}"
+    weakref.finalize(t, cudart.cudaHostUnregister, t.data_ptr()).atexit = False  # à la sortie, tout est rendu
     return t
 
 

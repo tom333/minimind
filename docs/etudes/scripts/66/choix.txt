@@ -41,3 +41,18 @@ AJOUT DU 9 DÉCEMBRE À 17:06, AVANT TOUT RÉSULTAT SUR LA CARTE (aucun test ni 
   experts égaux à 2 % près, la tolérance des autres tests du creux en bf16).
 - Le chronométrage passe par docs/etudes/scripts/66/debit.py (repris de celui de 65, avec le pic de la carte et les
   options de recalcul, de compilation et de produits), lancé par lancer_leviers.sh.
+
+AJOUT DU 9 DÉCEMBRE À 18:07, APRÈS UN PREMIER RÉSULTAT (test du levier 3 en échec)
+test_blocs_compiles_identiques échouait (gradients jusqu'à 42 % d'écart, routeur et experts) en comparant les blocs
+compilés au mode immédiat avec 4 experts. Cause vérifiée : le routage top-1 change pour les tokens presque à égalité
+entre deux experts au moindre écart numérique (bloc 0 : 1 token sur 64 change d'expert ; de même avec un routeur 100
+fois plus fort), quelle que soit la compilation. Avec un seul expert (routage identique) : blocs contre attention et FFN
+compilés seuls (le montage de P2a, que le levier 3 remplace) : loss identique, pire gradient 1,24 % ; chacun des deux
+contre le mode immédiat : 1,77 % et 1,79 %. Le test compare donc désormais les blocs au montage de P2a, avec un seul
+expert ; la tolérance de 2 % est inchangée.
+
+AJOUT DU 9 DÉCEMBRE À 18:09, AVANT TOUT CHRONOMÉTRAGE DES LEVIERS (les tests tournent encore, aucun débit écrit)
+Configuration de la remesure de P2a : parmi les 5 configurations chronométrées par lancer_leviers.sh, celle dont le
+total par mise à jour est le plus bas et dont le pic de la carte est d'au plus 10 Gio ; la même configuration pour le
+creux à 10 experts. Le dense est remesuré avec les options de l'étude 65. Options du trainer : --expert_int8,
+--expert_compile, --recompute (trainer/train_pretrain.py).

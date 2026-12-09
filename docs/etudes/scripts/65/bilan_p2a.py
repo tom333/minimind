@@ -1,6 +1,6 @@
 """Étude 65, P2a — bilan des passes de débit (règles : choix.txt).
 
-    python bilan_p2a.py DOSSIER SORTIE.json
+    python bilan_p2a.py DOSSIER SORTIE.json [ÉTUDE]        (ÉTUDE : 65 par défaut, 66 pour la remesure)
 
 Lit les journaux horodatés de lancer_p2a.sh. Débit = tokens d'entraînement par seconde entre la fin de la 10e mise à
 jour et la fin de la dernière (40e) : compilation et mise en route exclues. Applique la règle : sous 5 000 tokens/s, une
@@ -45,6 +45,7 @@ def read(path, tokens, first):
 
 def main():
     folder, out_path = sys.argv[1], sys.argv[2]
+    study = sys.argv[3] if len(sys.argv) > 3 else "65"
     report = {name: read(f"{folder}/{name}.log", *args) for name, args in PASSES.items() if os.path.exists(f"{folder}/{name}.log")}
     passes = [e for e in ("p2a-creux20", "p2a-creux10") if report.get(e, {}).get("tokens_par_s", 0) >= SEUIL]
     report["verdict"] = f"P2b avec {passes[0]}" if passes else "aucune variante à 5 000 tokens/s ou plus : pas de P2b"
@@ -54,8 +55,8 @@ def main():
     sys.path.append(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "trainer"))
     from evolution import track, tracker
 
-    mlflow = tracker("minimind-bench-debit", "etude65-p2a-bilan", {"seuil_tokens_par_s": SEUIL},
-                     {"etude": "65", "verdict": report["verdict"]})
+    mlflow = tracker("minimind-bench-debit", f"etude{study}-p2a-bilan", {"seuil_tokens_par_s": SEUIL},
+                     {"etude": study, "verdict": report["verdict"]})
     track(mlflow, "log_metrics", {f"{k}_{name}": v for name, r in report.items() if isinstance(r, dict) for k, v in r.items() if isinstance(v, float)})
     track(mlflow, "end_run")
 

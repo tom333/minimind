@@ -81,11 +81,10 @@ def test_gradients_des_experts():
         assert (got - want).norm() / want.norm() < 0.02  # écart de l'arrondi bfloat16
 
 
-@carte
-def test_experts_int8_aussi_precis_que_le_coeur():
-    """Produits int8 des experts (étude 66) face au bfloat16, aux formes réelles (d 1 024, demi-FFN 1 632) : écart
-    relatif de la sortie, du gradient d'entrée et des gradients des poids au plus celui (×1,25) du FFN int8 du cœur
-    (model/int8.py, mode all, fiche 31) face au bfloat16, sur les mêmes poids et les mêmes entrées."""
+def ecarts_int8():
+    """Écarts relatifs au bfloat16 de la sortie, du gradient d'entrée et des gradients gate/up et down, aux formes
+    réelles (d 1 024, demi-FFN 1 632) : produits int8 des experts (étude 66), puis FFN int8 du cœur (model/int8.py,
+    mode all, fiche 31) sur les mêmes poids et les mêmes entrées. Lu aussi par docs/etudes/scripts/66/precision_int8.py."""
     from model.int8 import _Linear
 
     torch.manual_seed(0)
@@ -122,6 +121,13 @@ def test_experts_int8_aussi_precis_que_le_coeur():
     got = [rel(a, b) for a, b in zip(experts(_ExpertsInt8), experts(_Experts))]
     core = [rel(a, b) for a, b in zip(ffn(lambda x, w: _Linear.apply(x, w, "all", 127, False, None)),
                                       ffn(lambda x, w: x.bfloat16() @ w.bfloat16().t()))]
+    return got, core
+
+
+@carte
+def test_experts_int8_aussi_precis_que_le_coeur():
+    """Levier 2 de l'étude 66 : chaque écart des experts int8 au plus 1,25 fois celui du cœur int8 (choix.txt, 17:06)."""
+    got, core = ecarts_int8()
     assert all(g <= 1.25 * c for g, c in zip(got, core)), (got, core)
 
 
@@ -154,19 +160,27 @@ def test_apprend_et_finit_la_mise_a_jour_en_fond(int8):
 
 @carte
 def test_blocs_compiles_identiques():
-    """Levier 3 (étude 66) : blocs entiers compilés, couche d'experts hors des graphes ; mêmes loss et gradients (cœur,
-    routeur, experts) qu'en mode immédiat, à 2 % près (bf16), blocs recalculés."""
-    model = tiny()
-    model.model.recompute, model.loss_chunk = 2, 16
-    creux = Creux(model, 4, threads=1)
-    for layer in creux.layers:  # down non nul : les experts comptent dans la sortie
-        layer.q[1].copy_(torch.randint(-127, 128, layer.q[1].shape, dtype=torch.int8))
-        layer.s[1].fill_(1e-3)
-    x = torch.randint(0, 128, (2, 32), device="cuda", generator=torch.Generator("cuda").manual_seed(0))
-    runs = []
-    for compiled in (False, True):
-        if compiled:
+    """Levier 3 (étude 66) : blocs entiers compilés (couche d'experts hors des graphes) contre attention et FFN compilés
+    seuls, le montage de P2a ; mêmes loss et gradients (cœur, expert) à 2 % près, blocs recalculés. Un seul expert :
+    avec plusieurs, un token presque à égalité entre deux experts change de choix au moindre écart numérique (top-1),
+    quelle que soit la compilation (9 décembre : 1 token sur 64)."""
+    results = []
+    for mode in ("modules", "blocs"):
+        torch._dynamo.reset()
+        model = tiny()
+        model.model.recompute, model.loss_chunk = 2, 16
+        creux = Creux(model, 1, threads=1)
+        torch.manual_seed(5)
+        for layer in creux.layers:  # down non nul : l'expert compte dans la sortie
+            layer.q[1].copy_(torch.randint(-127, 128, layer.q[1].shape, dtype=torch.int8))
+            layer.s[1].fill_(1e-3)
+        if mode == "blocs":
             compile_blocks(model)
+        else:
+            for block in model.model.layers:
+                block.self_attn.compile()
+                block.mlp.compile()
+        x = torch.randint(0, 128, (2, 32), device="cuda", generator=torch.Generator("cuda").manual_seed(0))
         with torch.autocast("cuda", dtype=torch.bfloat16):
             res = model(x, labels=x)
         (res.loss + res.aux_loss).backward()
@@ -174,9 +188,8 @@ def test_blocs_compiles_identiques():
         grads = {n: p.grad.float().clone() for n, p in model.named_parameters() if p.grad is not None}
         for i, layer in enumerate(creux.layers):
             grads |= {f"experts{i}.{k}": b.float().clone() for k, b in enumerate(layer.grads[creux.buf])}
-        runs.append((res.loss.item(), grads))
-        model.zero_grad(set_to_none=True)
-    (l0, g0), (l1, g1) = runs
+        results.append((res.loss.item(), grads))
+    (l0, g0), (l1, g1) = results
     assert abs(l1 - l0) < 0.02 * abs(l0)
     assert g0.keys() == g1.keys()
     assert all((g1[k] - g0[k]).norm() <= 0.02 * g0[k].norm() + 1e-6 for k in g0)

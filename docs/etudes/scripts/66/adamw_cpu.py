@@ -90,6 +90,13 @@ def main():
         print(name, report[name], flush=True)
     with open(sys.argv[1], "w") as f:
         json.dump(report, f, ensure_ascii=False, indent=1)
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "trainer"))
+    from evolution import track, tracker
+
+    mlflow = tracker("minimind-bench-debit", "etude66-adamw-cpu", {"parametres_M": report["parametres_M"]},
+                     {"etude": "66", "verdict": "mesure du levier 1, sans seuil"})
+    track(mlflow, "log_metrics", {f"{k}_{name}": v for name, r in report.items() if isinstance(r, dict) for k, v in r.items()})
+    track(mlflow, "end_run")
 
 
 if __name__ == "__main__":
