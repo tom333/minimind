@@ -9,32 +9,57 @@ reviennent sur la carte entre deux mises à jour, si bien qu'un recalcul voit le
 Un seul micro-lot par mise à jour : les gradients des experts ne se cumulent pas. Règles : docs/etudes/scripts/65.
 """
 
+import ctypes
+import functools
+import hashlib
+import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-B1, B2, EPS = 0.9, 0.95, 1e-8
+from .int8 import _operand, _qmm
+
+B1, B2 = 0.9, 0.95
 BF16 = torch.bfloat16
 
 
-@torch.compile(dynamic=False)
-def _adamw(p, g, m, v, decay, step_size, bc2_sqrt):
-    """AdamW en place : maître float32, gradient, m et v en bfloat16 (variante C10, fiche 64)."""
-    gf = g.float()
-    m32 = m.float() * B1 + gf * (1 - B1)
-    v32 = v.float() * B2 + gf * gf * (1 - B2)
-    p.mul_(decay).add_(-step_size * m32 / (v32.sqrt() / bc2_sqrt + EPS))
-    m.copy_(m32.to(BF16))
-    v.copy_(v32.to(BF16))
+@functools.cache
+def _kernel():
+    """adamw_requant de creux_adamw.c, compilé au premier usage dans ~/.cache/minimind (dossier privé ; nom tiré du
+    source et des options de compilation)."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "creux_adamw.c")
+    flags = ["-O3", "-march=native", "-ffp-contract=off", "-fno-math-errno", "-fopenmp", "-shared", "-fPIC"]
+    with open(src, "rb") as f:
+        digest = hashlib.sha1(f.read() + " ".join(flags).encode()).hexdigest()[:12]
+    cache = os.path.join(os.path.expanduser("~"), ".cache", "minimind")
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    lib = os.path.join(cache, f"creux_adamw_{digest}.so")
+    if not os.path.exists(lib):
+        tmp = f"{lib}.{os.getpid()}"
+        subprocess.run(["gcc", *flags, src, "-o", tmp], check=True)
+        os.replace(tmp, lib)
+    fn = ctypes.CDLL(lib).adamw_requant  # CDLL : le verrou de Python est rendu pendant l'appel
+    fn.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int64] * 2 + [ctypes.c_float] * 3 + [ctypes.c_double] * 2 + [ctypes.c_int]
+    fn.restype = None
+    return fn
 
 
-@torch.compile(dynamic=False)
-def _requant(w, q, s):
-    scale = w.abs().amax(dim=1, keepdim=True).clamp_min(1e-12) / 127
-    q.copy_((w / scale).round().clamp(-127, 127).to(torch.int8))
-    s.copy_(scale)
+def adamw_requant(p, g, m, v, q, s, decay, step, bc2_sqrt, threads):
+    """AdamW en place (maître p float32 ; gradient g, m et v en bfloat16), puis copie int8 de p par ligne dans q et s.
+    Formes et types vérifiés avant l'appel : le noyau C écrit à l'aveugle."""
+    tensors = (p, g, m, v, q, s)
+    if not all(t.device.type == "cpu" and t.is_contiguous() for t in tensors):
+        raise ValueError("adamw_requant : tenseurs contigus en mémoire centrale attendus")
+    if [t.dtype for t in tensors] != [torch.float32, BF16, BF16, BF16, torch.int8, torch.float32]:
+        raise ValueError(f"adamw_requant : types {[t.dtype for t in tensors]}")
+    if p.dim() != 2 or not g.shape == m.shape == v.shape == q.shape == p.shape or s.numel() != p.size(0):
+        raise ValueError(f"adamw_requant : formes {[tuple(t.shape) for t in tensors]}")
+    if threads < 1:
+        raise ValueError(f"adamw_requant : {threads} fils")
+    _kernel()(*(t.data_ptr() for t in tensors), p.size(0), p.size(1), decay, step, bc2_sqrt, B1, B2, threads)
 
 
 def _pinned(shape, dtype):
@@ -68,6 +93,62 @@ class _Experts(torch.autograd.Function):
         dgu = torch.cat([dh * u * sg * (1 + g * (1 - sg)), dh * act], dim=-1)
         ctx.layer.send_grads(torch.bmm(dgu.transpose(1, 2), xb), torch.bmm(dy.transpose(1, 2), act * u))
         return torch.bmm(dgu, wgu), None
+
+
+def _rows(t, stochastic):
+    """t [..., k] arrondi en int8 par ligne le long de k (dimension sommée) : (q [lignes, k], s [lignes])."""
+    return _operand(t.reshape(-1, t.size(-1)), True, stochastic, 127, False)
+
+
+def _cols(t, stochastic):
+    """t [n, k] arrondi par colonne (somme sur n) : (q [k, n], s [k]), rangé pour _qmm."""
+    return _operand(t, False, stochastic, 127, False)
+
+
+class _ExpertsInt8(torch.autograd.Function):
+    """_Experts sur les cœurs tensoriels entiers, comme le cœur (model/int8.py, mode all, fiche 31). Les poids sont déjà
+    en int8 sur la carte, arrondis par ligne le long de la dimension sommée : l'aller les prend tels quels. Au retour,
+    l'échelle de chaque ligne passe du côté du gradient (dy · diag(s) · q, comme pour les poids ternaires) ; les
+    gradients des poids, sommés sur les tokens, s'arrondissent par colonne. Gradients arrondis au hasard."""
+
+    @staticmethod
+    def forward(ctx, xb, layer):  # xb [E, capacité, d] en bfloat16
+        E, cap, _ = xb.shape
+        (qgu, sgu), (qd, sd) = layer.int8_weights()
+        x = _rows(xb, False)
+        gu = torch.stack([_qmm(_slice(x, e, cap), (qgu[e], sgu[e]), BF16) for e in range(E)])
+        g, u = gu.chunk(2, dim=-1)
+        a = _rows(F.silu(g) * u, False)
+        ctx.save_for_backward(xb, gu)
+        ctx.layer = layer
+        return torch.stack([_qmm(_slice(a, e, cap), (qd[e], sd[e]), BF16) for e in range(E)])
+
+    @staticmethod
+    def backward(ctx, dy):
+        xb, gu = ctx.saved_tensors
+        E, cap, d = xb.shape
+        (qgu, sgu), (qd, sd) = ctx.layer.int8_weights()
+        g, u = gu.chunk(2, dim=-1)
+        sg = torch.sigmoid(g)
+        act = g * sg
+        dyq, ones_h = _rows(dy * sd[:, None, :], True), sd.new_ones(qd.size(2))
+        qd_t = qd.transpose(1, 2).contiguous()  # [E, h, d] : somme sur d
+        dh = torch.stack([_qmm(_slice(dyq, e, cap), (qd_t[e], ones_h), BF16) for e in range(E)])
+        dgu = torch.cat([dh * u * sg * (1 + g * (1 - sg)), dh * act], dim=-1)
+        dgq, ones_d = _rows(dgu * sgu[:, None, :], True), sgu.new_ones(d)
+        qgu_t = qgu.transpose(1, 2).contiguous()  # [E, d, 2h] : somme sur 2h
+        dx = torch.stack([_qmm(_slice(dgq, e, cap), (qgu_t[e], ones_d), BF16) for e in range(E)])
+        h_out = act * u
+        ctx.layer.send_grads(
+            torch.stack([_qmm(_cols(dgu[e], True), _cols(xb[e], False), BF16) for e in range(E)]),
+            torch.stack([_qmm(_cols(dy[e], True), _cols(h_out[e], False), BF16) for e in range(E)]),
+        )
+        return dx, None
+
+
+def _slice(qs, e, cap):
+    """Lignes de l'expert e dans un opérande arrondi par ligne (q, s)."""
+    return qs[0][e * cap : (e + 1) * cap], qs[1][e * cap : (e + 1) * cap]
 
 
 class _AuxLoss(torch.autograd.Function):
@@ -116,6 +197,11 @@ class CreuxLayer(nn.Module):
             for q, s, shape in zip(self.q, self.s, ((E, 2 * h, d), (E, d, h)))
         )
 
+    def int8_weights(self):
+        """Copies int8 de la carte, par expert : (q [E, 2h, d], s [E, 2h]) puis (q [E, d, h], s [E, d])."""
+        E, d, h = self.n_experts, self.d, self.h
+        return tuple((q.view(shape), s.view(shape[:2])) for q, s, shape in zip(self.q, self.s, ((E, 2 * h, d), (E, d, h))))
+
     def send_grads(self, d_gu, d_d):
         stream = self.ctrl.stream
         stream.wait_stream(torch.cuda.current_stream())
@@ -124,6 +210,7 @@ class CreuxLayer(nn.Module):
                 buf.copy_(g.view_as(buf), non_blocking=True)
                 g.record_stream(stream)  # mémoire du gradient rendue à la carte une fois copiée
 
+    @torch.compiler.disable  # hors des graphes compilés : copies, flux et événements CUDA (voir compile_blocks)
     def forward(self, x):
         torch.cuda.current_stream().wait_event(self.ready)  # poids neufs peut-être encore en route vers la carte
         shape, dtype, E = x.shape, x.dtype, self.n_experts
@@ -139,23 +226,30 @@ class CreuxLayer(nn.Module):
         slot = torch.where(pos < cap, idx * cap + pos, E * cap)  # en surnombre : la ligne jetée
         self.dropped, self.load = (pos >= cap).float().mean().detach(), onehot.sum(0).detach()
         xb = x.new_zeros(E * cap + 1, x.size(1), dtype=BF16).index_copy(0, slot, x.to(BF16))[:-1]
-        yb = _Experts.apply(xb.view(E, cap, -1), self).reshape(E * cap, -1)
+        yb = (_ExpertsInt8 if self.ctrl.int8 else _Experts).apply(xb.view(E, cap, -1), self).reshape(E * cap, -1)
         y = (torch.cat([yb, yb.new_zeros(1, yb.size(1))])[slot] * gate[:, None].to(BF16)).view(shape).to(dtype)
         return y if aux is None else _AuxLoss.apply(y, aux)
+
+
+def compile_blocks(model):
+    """Compile chaque bloc entier, normes et résiduels compris (étude 66 : l'attention et le FFN seuls laissaient les
+    normes en float32 hors compilation) ; la couche d'experts y fait une coupure de graphe."""
+    for block in model.model.layers:
+        block.compile()
 
 
 class Creux:
     """Les experts de tous les blocs et leur mise à jour sur le processeur, un pas en retard."""
 
-    def __init__(self, model, n_experts, weight_decay=0.1, capacity=1.25, alpha=0.01, noise=0.01, threads=4):
-        torch.set_num_threads(threads)
-        self.wd, self.t, self.buf, self.job, self.uploaded = weight_decay, 0, 0, None, None
+    def __init__(self, model, n_experts, weight_decay=0.1, capacity=1.25, alpha=0.01, noise=0.01, threads=4, int8=False):
+        self.int8 = int8  # produits des experts en int8 (étude 66), sinon en bfloat16
+        self.wd, self.threads, self.t, self.buf, self.job, self.uploaded = weight_decay, threads, 0, 0, None, None
         self.stream, self.pool = torch.cuda.Stream(), ThreadPoolExecutor(1)
         self.layers = []
         for block in model.model.layers:
             block.memory = CreuxLayer(block.mlp, n_experts, self, capacity, alpha, noise)
             self.layers.append(block.memory)
-        self._cpu_update(0, 0.0)  # compile AdamW et la requantification ici, pas dans le fil (lr nul, m et v nuls)
+        self._cpu_update(0, 0.0)  # copie int8 des poids de départ (lr nul, m, v et gradients nuls : maîtres inchangés)
         self._upload()
         self.stream.synchronize()
 
@@ -197,11 +291,11 @@ class Creux:
         if self.uploaded is not None:
             self.uploaded.synchronize()  # les tampons int8 ont fini de partir vers la carte
         t = max(self.t, 1)
-        decay, step, bc2 = (torch.tensor(x) for x in (1 - lr * self.wd, lr / (1 - B1**t), (1 - B2**t) ** 0.5))
+        decay, step, bc2 = 1 - lr * self.wd, lr / (1 - B1**t), (1 - B2**t) ** 0.5
         for layer in self.layers:
             for k, p in enumerate(layer.master):
-                _adamw(p, layer.grads[buf][k], layer.m[k], layer.v[k], decay, step, bc2)
-                _requant(p, *layer.staged[k])
+                adamw_requant(p, layer.grads[buf][k], layer.m[k], layer.v[k], *layer.staged[k], decay, step, bc2,
+                              self.threads)
 
     def stats(self):
         """Part des tokens en surnombre et charge de l'expert le plus demandé (rapportée à la moyenne), sur les blocs."""

@@ -8,15 +8,30 @@ débits sont rapportés à la durée réelle de chaque fil, pas à une fenêtre 
 """
 
 import json
-import os
 import sys
 import threading
 import time
 
 import torch
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
-from model.creux import BF16, _adamw, _requant  # noqa: E402
+BF16 = torch.bfloat16
+
+
+@torch.compile(dynamic=False)
+def _adamw(p, g, m, v, decay, step_size, bc2_sqrt):  # model/creux.py au commit 071a158, remplacé depuis (étude 66)
+    gf = g.float()
+    m32 = m.float() * 0.9 + gf * (1 - 0.9)
+    v32 = v.float() * 0.95 + gf * gf * (1 - 0.95)
+    p.mul_(decay).add_(-step_size * m32 / (v32.sqrt() / bc2_sqrt + 1e-8))
+    m.copy_(m32.to(BF16))
+    v.copy_(v32.to(BF16))
+
+
+@torch.compile(dynamic=False)
+def _requant(w, q, s):  # model/creux.py au commit 071a158
+    scale = w.abs().amax(dim=1, keepdim=True).clamp_min(1e-12) / 127
+    q.copy_((w / scale).round().clamp(-127, 127).to(torch.int8))
+    s.copy_(scale)
 
 
 def during(job):

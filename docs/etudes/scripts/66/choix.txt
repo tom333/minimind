@@ -1,0 +1,43 @@
+Étude 66 — le creux optimisé. Règles écrites le 9 décembre à 15:07, avant toute mesure de cette étude.
+
+CONTEXTE
+P2a de l'étude 65 : 3 382 tokens/s à 20 experts, 4 091 à 10, contre 10 816 pour le dense ; seuil 5 000, donc pas de
+P2b. Lecture après coup (fiche 65) : le fil d'AdamW garde le verrou de Python, ~1,6 s perdues sur 5,96 s par mise à
+jour ; le reste de l'écart vient du recalcul, des parties du bloc non compilées et de la couche d'experts.
+Décidé APRÈS ce résultat, avec l'utilisateur : optimiser tout ce qui peut l'être, puis remesurer P2a.
+
+LEVIERS, DANS CET ORDRE
+1. AdamW et requantification des experts en C (model/creux_adamw.c), appelés par ctypes, qui rend le verrou.
+   Exactitude : identique au bit près au calcul float32 IEEE opération par opération (tests/test_creux.py).
+   Mesures sans la carte (adamw_cpu.py) : durée sur le processeur et vitesse d'une boucle Python du fil principal
+   pendant le calcul, ancien noyau compilé contre noyau C.
+2. Produits int8 pour les experts, comme le cœur (fiche 31). Exactitude : écart relatif des sorties et des gradients
+   face au bf16 au plus celui du cœur int8 face au bf16, sur les mêmes entrées.
+3. Bloc compilé autour des experts (normes et résiduels compilés aussi). Exactitude : sorties et gradients égaux à la
+   tolérance du bf16 près.
+4. Moins de blocs recalculés, autant que la carte le permet : au plus 10 Gio alloués au pic (12 Gio sur la carte,
+   ~1,2 Gio pris au repos par d'autres).
+5. Attente à la frontière entre deux mises à jour (0,18 s) : profilée, corrigée si la cause est simple.
+Chaque levier est chronométré par docs/etudes/scripts/65/debit.py (décomposition, sans verdict). Un levier qui ne
+fait pas gagner de temps est retiré.
+
+REMESURE DE P2a
+Même protocole que l'étude 65 (choix.txt de 65 : 3 passes de 40 mises à jour de 20 480 tokens, débit entre la fin de
+la 10e et la fin de la 40e). Creux à 20 et à 10 experts, dense remesuré dans la même séance. Même seuil de 5 000
+tokens/s, même règle : E = 20 va en P2b s'il passe, sinon E = 10 s'il passe, sinon pas de P2b. Elle est notée comme
+remesure après optimisation, décidée après le résultat de P2a.
+
+P2b, SI UNE VARIANTE PASSE
+Règle de l'étude 65 inchangée : creux 1 h 30, dense 2 h 30 de calcul ; GO si la val_loss finale du creux est au plus
+celle du dense (bruit 0,012). Les leviers ne changent que la vitesse et, pour le levier 2, la précision des produits,
+comme pour le cœur. Ni le lr, ni la capacité, ni alpha ne sont touchés.
+
+AJOUT DU 9 DÉCEMBRE À 17:06, AVANT TOUT RÉSULTAT SUR LA CARTE (aucun test ni chronométrage n'y a encore tourné)
+- Levier 2 : le test (tests/test_creux.py, test_experts_int8_aussi_precis_que_le_coeur) admet un écart au plus 1,25 fois
+  celui du cœur, pas 1 fois. Deux raisons, connues avant tout résultat : les gradients sont arrondis au hasard (l'écart
+  varie d'un tirage à l'autre) ; la référence bf16 des experts arrondit en plus les poids en bf16 (q·s calculé en
+  bf16), ce que l'aller int8 ne fait pas, alors que la référence du cœur emploie les mêmes poids des deux côtés.
+- Levier 3 : son critère d'exactitude est vérifié par test_blocs_compiles_identiques (loss, gradients du cœur et des
+  experts égaux à 2 % près, la tolérance des autres tests du creux en bf16).
+- Le chronométrage passe par docs/etudes/scripts/66/debit.py (repris de celui de 65, avec le pic de la carte et les
+  options de recalcul, de compilation et de produits), lancé par lancer_leviers.sh.
