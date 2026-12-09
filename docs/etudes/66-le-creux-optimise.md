@@ -1,15 +1,22 @@
-# 66 — Le creux optimisé : trois leviers chronométrés, puis remesure de P2a
+# 66 — Le creux optimisé : trois leviers chronométrés, remesure de P2a, puis P2b
 
-**Résultat.** Gain net : le creux à 20 experts passe de 3 380 à 5 620 tokens/s (×1,66) et franchit le seuil de 5 000.
-Il coûte désormais 2,0 fois le dense par token, contre 3,2 fois dans l'étude 65 ; la fiche 64 estimait 2 fois.
-- Trois leviers ont joué, sans effet mesurable sur la loss après 40 mises à jour :
+**Résultat.** Pas de gain sur le modèle : en P2b, le creux à 20 experts finit à 0,9736 de val_loss contre 0,9109 pour
+le dense (plus bas = mieux, bruit 0,012). Verdict : NO-GO. Ses experts n'apportent presque rien : une fois éteints, la
+loss ne monte que de 0,0004, et le creux vaut à peu près son cœur seul.
+- Seule la vitesse a progressé. Le creux passe de 3 380 à 5 620 tokens/s (×1,66) et franchit le seuil de 5 000. Il
+  coûte désormais 2,0 fois le dense par token, contre 3,2 fois dans l'étude 65 ; la fiche 64 estimait 2 fois.
   - AdamW des experts en C, qui rend le verrou de Python : −1,64 s par mise à jour ;
   - blocs compilés en entier : −0,43 s ;
-  - produits des experts en int8 : −0,18 s.
-- Après 40 mises à jour, la val_loss est la même qu'à l'étude 65 : 1,0766 contre 1,0765, pour un bruit entre graines de
-  0,012. Si tôt, cela ne prouve pas que les leviers n'ont aucun effet sur l'apprentissage.
-- Par la règle écrite d'avance, le creux à 20 experts va en P2b, le test d'apprentissage de 4 h, qui reste à
-  programmer.
+  - produits des experts en int8 : −0,18 s ;
+  - après 40 mises à jour, la val_loss reste celle de l'étude 65 : 1,0766 contre 1,0765.
+- P2b suit la règle de l'étude 65, inchangée. Le creux lit 30M tokens en 1,44 h de calcul, le dense 99M en 2,44 h.
+  L'écart final, +0,063, vaut cinq fois le bruit.
+- Les experts ont pourtant bougé, mais de la taille d'un pas de bruit : chaque poids s'est déplacé de 0,012 en
+  moyenne quadratique, contre ~0,015 pour un gradient de pur bruit avec AdamW et ~0,5 pour une direction suivie. Leurs
+  gate/up, partis clones, ne se ressemblent plus qu'à 0,57 (cosinus), ce que donnent deux déplacements sans rapport
+  entre eux de cette taille (0,59). Ce sont des lectures sans verdict.
+- Une estimation faite pendant P2b était fausse : par la loi de la fiche 30, 70M tokens de plus ne valaient plus que
+  ~0,006 de loss. Sur ce code, l'écart mesuré est dix fois plus grand (section 5).
 
 **Question.** Le 9 décembre, après P2a (fiche 65 : 3 380 tokens/s à 20 experts, sous le seuil de 5 000), l'utilisateur
 demande : « pourquoi ne pas commencer par corriger le verrou ? et optimiser tout ce qui peut l'être ? ».
@@ -17,13 +24,24 @@ demande : « pourquoi ne pas commencer par corriger le verrou ? et optimiser tou
   la précision des produits des experts, comme l'int8 l'a fait pour le cœur (fiche 31).
 - On remesure ensuite P2a avec le même protocole et le même seuil. C'est une remesure décidée après le résultat, notée
   comme telle.
+- Si le creux passe, P2b suit, par la règle de l'étude 65 : sur du code jamais lu, le creux finit-il au plus bas que le
+  dense avec 60 % de son temps de calcul (1 h 30 contre 2 h 30) ?
 
-**Protocole.** Règles écrites avant toute mesure : `docs/etudes/scripts/66/choix.txt`, 15:07. Trois ajouts :
+**Protocole.** Règles écrites avant toute mesure : `docs/etudes/scripts/66/choix.txt`, 15:07. Sept ajouts :
 - 17:06, avant tout résultat sur la carte : tolérance ×1,25 du test int8, test du levier 3, script de chronométrage ;
 - 18:07, après un premier résultat : le test du levier 3 échouait à cause du routage (section 3) ; il compare désormais
   les blocs compilés au montage de P2a, avec un seul expert ;
 - 18:09, avant tout chronométrage : la remesure prend la configuration la plus rapide des cinq chronométrées dont le
-  pic de la carte reste sous 10 Gio.
+  pic de la carte reste sous 10 Gio ;
+- 19:01, avant P2b : son montage et ses budgets, tirés de la remesure (section 4) ;
+- 19:05, avant P2b, après relecture du lanceur : un run coupé par son garde-fou compte comme non fini, donc sans
+  verdict ; l'intervalle des journaux divise celui des évaluations ; un run ne part que s'il peut finir avant 6:30 ;
+- 19:48, avant tout résultat de P2b : lectures prévues sans verdict, et une limite connue par la fiche 30 (section 5) ;
+- 21:36, avant la fin du creux : lectures sur ses poids sauvés. Deux évaluations intermédiaires étaient déjà écrites
+  dans son journal, non lues.
+
+Deux mesures sur les poids (pas par poids, directions des down) ont été ajoutées après ces lectures, hors de
+choix.txt ; la section 5 les signale comme telles.
 
 **Mesure.** Chaque levier est chronométré par `docs/etudes/scripts/66/debit.py` : 20 experts, une mise à jour de
 20 480 tokens (micro-lot unique de 10 × 2 048), carte synchronisée entre les phases, médianes de 8 mises à jour.
@@ -140,30 +158,145 @@ fin de la 40e (compilation exclue). Le dense est remesuré dans la même séance
 - **LocalAI a tenu la carte de 15:10 à 18:02.** Les tests et les chronométrages ont attendu ; le levier 1 a été mesuré
   sans la carte entre-temps.
 
+## 4. P2b : NO-GO, le dense finit 0,063 plus bas
+
+Règle de l'étude 65, inchangée (ajout de 19:01). Les deux runs partent de la Fusion et lisent le même code jamais lu,
+dans le même ordre, avec la même graine et des lots de 20 480 tokens par mise à jour. Les budgets sont fixés en tokens,
+tirés des débits de la remesure pour 1 h 30 et 2 h 30 de calcul. GO si la val_loss finale du creux est au plus celle
+du dense. `lancer_p2b.sh` a tourné le 9 décembre : creux de 20:31 à 22:04, dense de 22:04 à 0:34.
+
+| Run | Tokens | Mises à jour | Calcul | Tokens/s (remesure) | val_loss finale | Pic de la carte | Mémoire centrale max |
+|---|---|---|---|---|---|---|---|
+| Creux, 20 experts | 30,3M | 1 481 | 1,44 h | 5 840 (5 620) | **0,9736** | 6,72 Gio | 26,6 Go (plafond 32,2) |
+| Dense, la Fusion | 99,5M | 4 858 | 2,44 h | 11 340 (11 060) | **0,9109** | 5,84 Gio | 2,9 Go |
+
+Verdict : **NO-GO**. Le creux finit 0,0627 au-dessus du dense ; la règle demandait un écart d'au plus 0, et le bruit
+vaut 0,012.
+
+| val_loss (plus bas = mieux), à ~h de calcul | 0,48 | 0,97 | 1,45 | 1,95 | 2,44 |
+|---|---|---|---|---|---|
+| Creux | 1,1146 | 1,0255 | **0,9736** (fin) | | |
+| Dense | 1,1070 | 1,0513 | 0,9895 | 0,9384 | **0,9109** (fin) |
+
+- Les deux runs ont tourné plus vite qu'à la remesure (+4,0 % et +2,6 %). À tokens fixés, ils ont donc pris 1,44 h et
+  2,44 h de calcul au lieu de 1,5 et 2,5. Les évaluations (267 s et 202 s) sont retirées de ce temps.
+- Le routage reste équilibré : 0,3 % de tokens en surnombre, expert le plus chargé ×1,30 la moyenne (équilibre
+  parfait : 0 % et ×1).
+- Vers 1,45 h, le creux en fin de cosinus (0,9736) passe sous le dense au milieu du sien (0,9895). Ce point ne
+  compare pas deux runs finis : le lr du dense n'était pas encore descendu. Et les experts n'y sont pour rien
+  (section 5).
+- Poids dans `out/etude66/p2b/` : `p2b-creux_1024.pth` (cœur et routeurs), `p2b-creux_1024_experts.pt` (experts,
+  7,2 Go), `p2b-dense_1024.pth`.
+
+## 5. Lectures sans verdict : des experts qui bougent, pour un apport négligeable
+
+Ces lectures ne changent ni la règle ni le verdict.
+
+**Prévues à 19:48, avant tout résultat de P2b.**
+- **Experts éteints** (`experts_eteints.py`, 4 min de carte) : le down des experts est mis à zéro ; poids et
+  validation sont les mêmes. Contrôle bon : avec ses experts, le creux rejoué redonne 0,97364, le 0,9736 du run à
+  l'arrondi près (tolérance 0,002).
+
+  | Creux final de P2b | val_loss (plus bas = mieux) |
+  |---|---|
+  | Avec ses experts | 0,9736 |
+  | Experts éteints | 0,9741 |
+  | Apport des experts | 0,0004 : négligeable face à l'écart de 0,063 au dense |
+
+  L'écart de 0,0004 vient d'une mesure appariée (même modèle, mêmes données) : il est mesurable, mais petit. Le creux
+  vaut à peu près son cœur seul ; ses 1,8 Md de paramètres d'experts n'ont presque rien ajouté en 1 481 mises à jour.
+- **Gain depuis le départ**, compté depuis la remesure de P2a après 40 mises à jour : −0,103 pour le creux (1,0766 →
+  0,9736) et −0,163 pour le dense (1,0742 → 0,9109). La Fusion n'a pas été mesurée avant toute mise à jour.
+- **Pente du dense** : −0,0275 entre ses deux dernières évaluations (79,6M puis 99,5M tokens), plus de deux fois le
+  bruit. Il progressait encore sur ce code ; une part de cette pente vient de la fin du cosinus.
+- **Limite connue d'avance (fiche 30)** : un NO-GO serré n'aurait pas dit si la capacité ajoutée paie plus tard.
+  Celui-ci n'est pas serré, et l'apport des experts est négligeable. Ce run ne dit pas s'ils paieraient au-delà de
+  1 481 mises à jour.
+
+**Prévues à 21:36, sur les poids sauvés** (`experts_poids.py`, processeur, ~1 min). L'hypothèse venait de la
+fiche 30 : des experts partis clones (gate/up : une moitié du FFN, à 1 % de bruit près) et muets (down nul) démarrent
+lentement.
+
+| Mesure, par expert | Départ | Fin : moyenne (min–max) | Repère |
+|---|---|---|---|
+| Cosinus des gate/up entre experts partis de la même moitié | ≈ 1 | 0,57 (0,53–0,76 ; max au bloc 0) | deux déplacements sans rapport entre eux, de la taille mesurée : 0,59 |
+| Déplacement des gate/up, rapporté à la norme de leur moitié d'origine | ~0,01 (bruit de départ) | 0,84 (0,52–0,90) | poids de départ petits : ~0,014 en moyenne quadratique |
+| Voix : norme du down, rapportée à celle de la moitié correspondante du down partagé | 0 | 1,49 (1,20–1,59) | down partagé : ~0,008 par poids ; down d'un expert : 0,012 |
+
+- L'hypothèse supposait des experts restés près de leur départ : ils ont bougé et pris de la voix. Mais ces trois
+  mesures ne distinguent pas un apprentissage d'un déplacement au hasard.
+  - Le cosinus de 0,57 est celui de deux déplacements sans rapport entre eux, de taille 0,84 : 1/(1 + 0,84²) = 0,59.
+    Il dit que les experts ne bougent pas ensemble, rien de plus.
+  - La voix dépasse 1 parce qu'un pas de bruit de 0,012 par poids dépasse les poids du down partagé (~0,008).
+- L'ajout de 21:36 rapportait la voix au « down du FFN partagé » ; le script prend la moitié de ce down qui a la forme
+  du down d'un expert.
+- Non faite : la part de la sortie des experts dans celle du bloc, sur quelques fenêtres de validation. Elle demande de
+  faire tourner le creux, et le script ne lit que les poids.
+
+**Ajoutées après ces lectures, hors de choix.txt** (même script) : pourquoi des experts qui bougent n'apportent-ils
+presque rien ?
+
+| Mesure, par expert | Fin : moyenne (min–max) | Repères |
+|---|---|---|
+| Pas par poids des gate/up : moyenne quadratique de l'écart à leur moitié d'origine | 0,0120 (0,0083–0,0127) | pur bruit : ~0,015 ; direction suivie : ~0,5 |
+| Pas par poids des down, depuis zéro | 0,0121 (0,0107–0,0126) | idem |
+| Cosinus entre les down de deux experts | 0,0002 (0,0000–0,0004) | directions indépendantes : 0, écart type 0,0008 ; même direction : 1 |
+| Cosinus entre le down d'un expert et la moitié correspondante du down partagé | 0,04 (0,01–0,05) | idem |
+
+- Repères de pas : AdamW des experts, lr de pointe 6e-4 en cosinus jusqu'à 6e-5, 1 481 mises à jour. Un gradient de
+  pur bruit déplace chaque poids d'environ la moyenne quadratique du lr fois la racine du nombre de mises à jour
+  (3,8e-4 × 38,5) ; une direction suivie, de la somme des lr (0,49). Ce sont des ordres de grandeur.
+- Les down des experts sont presque orthogonaux entre eux. Ils gardent une faible part alignée sur le down partagé :
+  0,04, soit cinquante fois l'écart type du hasard, mais loin de 1.
+- Ces repères ne prouvent pas que les experts n'ont appris que du bruit : dans tout entraînement, le déplacement d'un
+  poids est surtout du bruit. Ils montrent que le déplacement des experts n'a pas la taille d'une direction suivie.
+- Deux hypothèses, non mesurées :
+  - chaque expert ne voit qu'environ 1 000 tokens par mise à jour (20 480 tokens répartis entre 20) ; AdamW donne à
+    chaque poids un pas de l'ordre du lr quelle que soit la taille du gradient, et transforme ce bruit en pas pleins ;
+  - la sortie de chaque expert est multipliée par la probabilité que lui donne le routeur ; si elle reste proche de
+    1/20, le FFN partagé fait tout le travail.
+
+**Correction d'une estimation faite pendant P2b, hors protocole.** En discutant des suites possibles, j'ai estimé par
+la loi de la fiche 30 que 70M tokens de plus ne valaient plus que ~0,006 de loss, d'où l'argument « la taille pèse
+plus que les tokens ». Mesuré : avec 69M tokens de plus et des lots de même taille, le dense finit 0,063 sous le creux,
+qui vaut à peu près son cœur seul. C'est dix fois plus.
+- L'erreur : l'estimation comptait les ~725M tokens déjà lus par la lignée de la Fusion. Or la loi a été ajustée en
+  apprenant un seul corpus depuis zéro ; elle ne prédit pas ce que rapportent des fichiers neufs à un modèle déjà
+  entraîné.
+- Réserve : le cœur du creux a appris aux côtés des experts ; ce n'est pas tout à fait un dense de 30M tokens.
+
 ## Conclusion
 
 Le creux à 20 experts tient la vitesse que la fiche 64 prévoyait : deux fois le coût du dense par token. Le défaut du
-verrou de Python en expliquait la plus grande part ; les blocs compilés et l'int8 ont fait le reste. La règle de
-l'étude 65 s'applique désormais à P2b, inchangée :
-- 1 h 30 de calcul pour le creux, 2 h 30 pour le dense, sur du code jamais lu ;
-- GO si la val_loss finale du creux est au plus celle du dense (bruit 0,012).
+verrou de Python en expliquait la plus grande part ; les blocs compilés et l'int8 ont fait le reste.
 
-Aux débits mesurés, le creux lira ~30M tokens contre ~100M pour le dense. Il devra donc apprendre ~3,3 fois plus par
-token pour passer. Ce n'est pas une prédiction, seulement l'échelle de ce que P2b demande.
+Il n'apprend pas mieux pour autant. P2b donne un NO-GO net (+0,063, cinq fois le bruit), et ses 1,8 Md de paramètres
+d'experts n'apportent presque rien en 1 481 mises à jour : éteints, la loss ne monte que de 0,0004. La fiche 30
+laissait craindre des experts figés ; ils ont bougé, mais de la taille d'un pas de bruit d'AdamW, pas de celle d'une
+direction suivie. Le prix payé pour eux, deux fois moins de tokens lus par seconde, est donc perdu. Sur ce code, ces tokens comptaient : le dense gagnait encore 0,0275 sur ses 20 derniers millions.
+
+Tel que construit (experts clones, routage top-1, AdamW sur le processeur, ~1 000 tokens par expert et par mise à
+jour), le creux ne paie pas. La suite reste à décider.
 
 **Limites.**
 - Les chronométrages des leviers synchronisent la carte entre les phases : ils décomposent, ils ne remplacent pas P2a.
 - Le banc du levier 1 tourne sur 2 blocs, ramené à 18. Sur la carte, AdamW prend 1,37 à 1,53 s dans son fil, contre
   1,24 s au banc : le fil principal et les copies se disputent le processeur et la mémoire.
 - Le levier 2 change la précision des produits. Son effet sur l'apprentissage n'est mesuré que par le test des écarts
-  et par la val_loss après 40 mises à jour (inchangée). Au-delà, c'est le rôle de P2b.
+  et par la val_loss après 40 mises à jour (inchangée). P2b ne l'isole pas : aucun creux bf16 n'a été entraîné aussi
+  longtemps.
 - La remesure de P2a est décidée après le résultat de l'étude 65 : un franchissement du seuil vaut pour ce montage, pas
   pour celui de l'étude 65.
+- Le NO-GO de P2b vaut pour ce creux et ce budget : une graine, 1 481 mises à jour, experts clones, routage top-1 à
+  capacité 1,25, AdamW des experts sur le processeur avec un pas de retard. Il ne dit rien d'une autre construction.
+- Les repères de pas par poids sont des ordres de grandeur, calculés pour un gradient de bruit blanc. Les deux mesures
+  ajoutées après les lectures de 21:36 ne figurent pas dans choix.txt.
 
 **Coût.**
-- Carte : ~26 min, soit ~4 min de tests en échec et de corrections, 8 min de tests et de chronométrages des leviers,
-  13 min pour P2a et 1 min pour les écarts int8.
-- Processeur : ~1 min pour le banc du levier 1.
+- Carte, leviers et remesure : ~26 min, soit ~4 min de tests en échec et de corrections, 8 min de tests et de
+  chronométrages des leviers, 13 min pour P2a et 1 min pour les écarts int8.
+- Carte, P2b : 4 h 03, évaluations comprises (creux 1 h 32, dense 2 h 31), puis 4 min pour les experts éteints.
+- Processeur : ~1 min pour le banc du levier 1, ~1 min par lecture des poids (deux passages).
 - La carte a été prise par LocalAI de 15:10 à 18:02 : environ 3 h d'attente.
 
 **Reproduire.** Depuis la racine :
@@ -174,9 +307,19 @@ token pour passer. Ce n'est pas une prédiction, seulement l'échelle de ce que 
 4. `python docs/etudes/scripts/66/precision_int8.py out/evals/etude66_precision_int8.json`
 5. `FIN=hhmm CREUX="--recompute 18 --expert_compile blocs --expert_int8 1" bash docs/etudes/scripts/66/lancer_p2a.sh`,
    qui écrit le bilan dans `out/evals/etude66_p2a.json`.
+6. `DEBUT=2030 FIN=0630 setsid nohup bash docs/etudes/scripts/66/lancer_p2b.sh > out/etude66/lancer_p2b.log 2>&1 < /dev/null &`
+   (P2b), qui écrit le bilan dans `out/evals/etude66_p2b.json`.
+7. `python docs/etudes/scripts/66/experts_eteints.py out/evals/etude66_p2b_experts_eteints.json`
+8. `CUDA_VISIBLE_DEVICES='' python docs/etudes/scripts/66/experts_poids.py out/evals/etude66_p2b_experts_poids.json`
 
 Options ajoutées au trainer : `--expert_int8` et `--expert_compile`. MLflow, expérience minimind-bench-debit :
 - etude66-adamw-cpu : banc du levier 1 ;
 - etude66-leviers-bilan : chronométrages et choix ;
 - etude66-precision-int8 : écarts int8 ;
 - etude66-p2a-creux20, etude66-p2a-creux10, etude66-p2a-dense et etude66-p2a-bilan : la remesure.
+
+Expérience minimind-pretrain :
+- etude66-p2b-creux, etude66-p2b-dense et etude66-p2b-bilan : P2b ;
+- etude66-p2b-experts-eteints : experts éteints ;
+- etude66-p2b-experts-poids : lectures des poids, en deux runs ; le second ajoute les pas par poids et les directions
+  des down.

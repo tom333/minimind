@@ -125,6 +125,9 @@ experts. Mais même corrigé, le creux resterait sous le seuil d'après la déco
 La suite est une décision : corriger et remesurer, lancer P2b en lecture sans verdict pour connaître l'apprentissage
 par token, ou laisser le creux.
 
+Suite donnée : la fiche 66 corrige le verrou et optimise le creux (5 620 tokens/s, au-dessus du seuil), puis lance
+P2b : NO-GO, les experts n'apportent presque rien.
+
 **Limites.**
 - Débit mesuré sur 30 mises à jour de 20 480 tokens, au départ de la Fusion. Le routage n'était pas encore stabilisé
   (surnombre en baisse), et la phase de 4 h n'est pas mesurée.
