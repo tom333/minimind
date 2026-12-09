@@ -1,0 +1,73 @@
+Étude 65 — le 2 Md creux à l'essai (P2 de la fiche 64). Règles fixées le 9 décembre 2026 à 13:35, avant toute
+mesure sur la carte et avant d'avoir fini le code. Accord de l'utilisateur sur la conception exposée en clair :
+« go, on teste comme ça et on avise à la fin ».
+
+CE QUI EST CONSTRUIT
+- Cœur : la Fusion 254M (evolution/fusion_s1_meilleur_1024.pth) telle quelle ; son FFN entier (3 264) devient le FFN
+  partagé. Produits int8 comme en session, Muon 0,003 + AdamW 2e-4, cosinus, 2 % de montée, écrêtage 1,0 du cœur.
+- Par bloc, E experts SwiGLU de 1 024 × 1 632 (un demi-FFN). E = 20 : 1,805 Md de paramètres d'experts ; E = 10 : 0,90 Md.
+  Départ recyclé de NOTRE Fusion : lignes gate/up copiées des deux moitiés du FFN (experts 0 à E/2-1 de la première,
+  les autres de la seconde), plus un bruit gaussien de 1 % de l'écart type de la matrice ; down = 0. Au pas 0, le creux
+  calcule donc exactement la Fusion.
+- Routeur linéaire 1 024 → E par bloc, en float32, top-1 ; la sortie de l'expert est multipliée par sa probabilité
+  (Switch). Loss d'équilibre de Switch, α = 0,01 par bloc. Capacité 1,25 × tokens/E par expert ; les tokens en surnombre
+  ne passent que par le FFN partagé. Même règle à l'évaluation.
+- Experts tenus en mémoire centrale : maîtres float32, m et v en bfloat16 (variante C10 de P0.a). Sur la carte, une copie
+  int8 avec une échelle par ligne, remise en bfloat16 à chaque usage.
+- Pendant la passe arrière, les gradients des experts partent vers la mémoire centrale couche par couche. AdamW tourne sur
+  le processeur pendant la mise à jour suivante : β 0,9/0,95, wd 0,1, lr de pointe 6e-4 sur le même calendrier, sans
+  écrêtage. Ce lr n'est pas réglé : c'est l'ordre de grandeur des modèles de cette largeur. Le gradient a donc un pas de
+  retard. Les nouveaux poids int8 n'arrivent sur la carte qu'entre deux mises à jour, si bien que le recalcul voit
+  les mêmes poids que l'aller.
+- Un seul micro-lot par mise à jour : 10 × 2 048 = 20 480 tokens, autant que les sessions de code (2 × 2 048 × 5).
+  Activations recalculées au retour sur les R premiers blocs. Loss calculée par tranches de 4 096 positions. Compilation
+  bloc par bloc (attention et FFN), le reste en mode direct. Le dense, lui, est compilé en entier, comme en session.
+- Écart au plan annoncé : la variante à 10 experts devait tourner « sans recalcul ». Le cumul de gradients d'experts
+  sur plusieurs micro-lots n'est pas pris en charge ; or un micro-lot de 20 480 tokens sans recalcul ne tient pas en
+  mémoire (fiche 63 : 2,9 Gio d'activations pour 4 096 tokens). Elle tourne donc avec recalcul, comme E = 20.
+
+DONNÉES
+Fichiers 240 à 255 de codeparrot/github-code-clean, de la même source que la lignée, avec le même filtre
+(corpus/code.py, keep) et la même règle de dépôts tenus à part (held_out). Ils n'ont été lus ni par la lignée de la
+Fusion ni par nos bancs, qui viennent des fichiers 80 à 239. Code seul, sans anglais. Tokenizer de la Fusion
+(dataset/code/tokenizer_fr65_16k_code). Validation : tous les fichiers des dépôts tenus à part (au plus 2 000).
+Le dense et le creux lisent les mêmes séquences dans le même ordre (graine 65) ; chaque mise à jour porte sur les
+mêmes 10 séquences.
+
+P2a — DÉBIT (≈ 15 min de carte ; porte : carte < 1 500 Mio prise, fin avant 17 h, sinon demander un créneau)
+- Passes sur les vraies données, 40 mises à jour chacune : creux E = 20 (R = 18), creux E = 10 (R = 18), dense dans les
+  conditions de session (2 × 2 048, 5 cumuls, compilé), ce dernier sans règle, pour fixer son budget de P2b.
+- Débit = tokens d'entraînement par seconde entre la 10e et la 40e mise à jour : la compilation et la mise en route
+  sont exclues.
+- Règle : une variante sous 5 000 tokens/s est abandonnée. E = 20 va en P2b s'il passe ; sinon E = 10 s'il passe ;
+  sinon P2b n'est pas lancé et la fiche le dit.
+
+P2b — LE TEST (une session de 4 h environ ; créneau à demander)
+- Dense : la Fusion continuée 2 h 30 de calcul d'entraînement. Creux : 1 h 30. Chaque budget est fixé en tokens d'après
+  le débit mesuré en P2a, pour que chaque cosinus finisse à son terme. max_hours ne sert que de garde-fou (+15 %).
+  Le temps compté est le temps d'entraînement hors évaluations ; la fiche donne les temps réels obtenus.
+- Règle : GO si la val_loss finale du creux (fin de son 1 h 30) est inférieure ou égale à celle du dense (fin de ses
+  2 h 30), sur la même validation. Autrement dit, le creux atteint la loss du dense en 60 % de son temps. Sinon NO-GO.
+  Un écart de moins de 0,012 (bruit entre deux graines, README) est signalé comme « dans le bruit », sans changer le
+  verdict.
+- Lus sans verdict : la courbe de chaque run, la val_loss du dense quand il a 1 h 30 de calcul (en milieu de cosinus,
+  donc pas comparable à un run recuit), la répartition des tokens entre experts et la part de tokens en surnombre, et
+  le débit réel.
+- Un des deux runs n'a pas pu finir (panne, carte reprise) : pas de verdict.
+
+PISTE À PART : le vocabulaire continué (P0.b GO) sera testé séparément, pour ne pas brouiller cette comparaison.
+
+AJOUT DU 9 DÉCEMBRE À 14:02, AVANT TOUT DÉBIT VALIDE DE P2a (premier essai sans mesure utilisable)
+Le premier essai de P2a (13:39-13:52) n'a mesuré aucun débit du creux. Ce sont des défauts d'implémentation, pas des
+mesures, et la règle de P2a n'est donc pas appliquée à cet essai :
+- à 13:41, la mémoire centrale s'est épuisée. Les 2 processus de chargement de données, créés par fork après les
+  experts, gardaient une copie de chaque page qu'AdamW réécrivait. Le noyau a tué des processus de pods microk8s
+  (chatbot, flaresolverr) et une dizaine de pods ont redémarré. Correction : --num_workers 0 (imposé avec --experts).
+  Chaque run est confiné à 30 Go par cgroup, sans échange, et la compilation se fait dans le processus
+  (TORCHINDUCTOR_COMPILE_THREADS=1), car son pool de processus compte dans le plafond ;
+- à 13:44 et 13:45, la carte a débordé au premier retour (9,9 Gio à 20 experts, 9,7 à 10). La loss d'équilibre,
+  gardée en attribut du module, retenait le graphe recalculé de chaque bloc. Correction : elle passe par le graphe du
+  bloc (model/creux.py, _AuxLoss). Pic du retour remesuré : 5,83 Gio (docs/etudes/scripts/65/memoire.py) ;
+- la passe dense de cet essai a été perturbée par 8 s de tests sur la carte pendant sa fenêtre de mesure : elle est
+  refaite.
+Les deux runs de P2b lisent les données sans processus de chargement : le dense comme le creux.

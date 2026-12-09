@@ -1,5 +1,8 @@
+import functools
+
 import torch
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from torch import nn
 from transformers import GenerationMixin, PreTrainedModel
 from transformers.modeling_outputs import MoeCausalLMOutputWithPast
@@ -177,6 +180,7 @@ class MiniMindModel(nn.Module):
     def __init__(self, config: MiniMindConfig):
         super().__init__()
         self.config = config
+        self.recompute = 0  # blocs dont les activations sont recalculées au retour (les premiers), à l'entraînement
         self.vocab_size, self.num_hidden_layers = (
             config.vocab_size,
             config.num_hidden_layers,
@@ -336,7 +340,10 @@ class MiniMindModel(nn.Module):
                 hidden_states = hidden_states + self.skip_weights[i - (n_layers - half)] * skips.pop()
             if self.x0_lambdas is not None:
                 hidden_states = self.x0_lambdas[i, 0] * hidden_states + self.x0_lambdas[i, 1] * x0
-            hidden_states, present = self.layers[i](
+            run = self.layers[i]
+            if self.training and i < self.recompute:  # activations recalculées au retour (étude 65)
+                run = functools.partial(checkpoint, run, use_reentrant=False)
+            hidden_states, present = run(
                 hidden_states,
                 position_embeddings,
                 past_key_value=past_key_values[i],
@@ -353,7 +360,9 @@ class MiniMindModel(nn.Module):
         hidden_states = self.norm(hidden_states)
         aux_loss = sum(
             [l.mlp.aux_loss for l in self.layers if isinstance(l.mlp, MOEFeedForward)]
-            + [l.aux_loss for l in self.layers if l.router is not None and self.training],
+            + [l.aux_loss for l in self.layers if l.router is not None and self.training]
+            # creux (étude 65) : valeur détachée, pour le journal ; son gradient passe par le graphe du bloc
+            + [l.memory.aux_loss for l in self.layers if getattr(l.memory, "aux_loss", None) is not None and self.training],
             hidden_states.new_zeros(1).squeeze(),
         )
         return hidden_states, presents, aux_loss
@@ -380,6 +389,7 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         # token sont liés) → économise 4.9M params (8% du modèle)
         if self.config.tie_word_embeddings:
             self.model.embed_tokens.weight = self.lm_head.weight
+        self.loss_chunk = 0  # > 0 : loss par tranches de positions, logits jamais entiers en mémoire (étude 65)
         self.post_init()
 
     def forward(
@@ -396,6 +406,19 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         hidden_states, past_key_values, aux_loss = self.model(
             input_ids, attention_mask, past_key_values, use_cache, patch_size=patch_size, **kwargs
         )
+        cap = getattr(self.config, "logit_softcap", 0.0)
+        if labels is not None and patch_size == 1 and self.loss_chunk:
+            h, y = hidden_states[:, :-1].reshape(-1, hidden_states.size(-1)), labels[:, 1:].reshape(-1)
+
+            def piece(a, b):  # recalculée au retour : seuls les logits d'une tranche existent à la fois
+                logits = self.lm_head(a)
+                logits = cap * torch.tanh(logits / cap) if cap else logits
+                return F.cross_entropy(logits, b, ignore_index=-100, reduction="sum")
+
+            n = self.loss_chunk
+            loss = sum(checkpoint(piece, h[i : i + n], y[i : i + n], use_reentrant=False) for i in range(0, y.numel(), n))
+            return MoeCausalLMOutputWithPast(loss=loss / (y != -100).sum(), aux_loss=aux_loss, logits=None,
+                                             past_key_values=past_key_values, hidden_states=hidden_states)
         slice_indices = (
             slice(-logits_to_keep, None)
             if isinstance(logits_to_keep, int)
@@ -403,7 +426,6 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         )
         logits = self.lm_head(hidden_states[:, slice_indices, :])
         # softcap : tanh écrase en douceur les scores extrêmes vers ±cap (aucun effet sur les petits)
-        cap = getattr(self.config, "logit_softcap", 0.0)
         if cap:
             logits = cap * torch.tanh(logits / cap)
         loss = None

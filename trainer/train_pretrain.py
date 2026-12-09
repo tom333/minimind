@@ -203,6 +203,7 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
 
             for opt in optimizers: scaler.step(opt)
             scaler.update()
+            if creux: creux.update(lr / args.learning_rate * args.expert_lr)
 
             for opt in optimizers: opt.zero_grad(set_to_none=True)
 
@@ -216,6 +217,10 @@ def train_epoch(epoch, loader, iters, start_step=0, wandb=None):
             Logger(f'Epoch:[{epoch + 1}/{args.epochs}]({step}/{iters}), loss: {current_loss:.4f}, logits_loss: {current_logits_loss:.4f}, aux_loss: {current_aux_loss:.4f}, lr: {current_lr:.8f}, epoch_time: {eta_min:.1f}min')
             if wandb: wandb.log({"loss": current_loss, "logits_loss": current_logits_loss, "aux_loss": current_aux_loss, "learning_rate": current_lr, "epoch_time": eta_min})
             seen = tokens_seen(global_step) - tokens_seen(global_step - step + start_step)  # tokens lus depuis le début de l'epoch (ou la reprise)
+            if creux:
+                stats = creux.stats()
+                Logger(f"creux : {stats['creux_surnombre']:.1%} de tokens en surnombre, expert le plus chargé ×{stats['creux_charge_max']:.2f} la moyenne")
+                track(mlflow, 'log_metrics', stats, step=global_step)
             track(mlflow, 'log_metrics', {"train_loss": current_loss, "learning_rate": current_lr, "tokens_seen": tokens_seen(global_step), "tokens_per_sec": seen / spend_time, "train_tokens_per_sec": seen / max(spend_time - eval_seconds[0], 1e-9)}, step=global_step)
 
         if val_loader is not None and (step % args.eval_interval == 0 or last_step):
@@ -373,6 +378,11 @@ if __name__ == "__main__":
     parser.add_argument("--dump_muon_count", default=25, type=int, help="Avec --dump_muon_dir : nombre de mises à jour consécutives écrites")
     parser.add_argument("--max_tokens", default=0, type=int, help="Budget de tokens traités (batch_size*max_seq_len par step) ; 0 = epochs complètes")
     parser.add_argument("--patch_size", default=1, type=int, help="Entraînement par paquets (Patch-Level Training, Shao et al. 2025) : au début, le modèle lit le texte par paquets de K tokens (moyenne de leurs embeddings) et prédit les K tokens du paquet suivant ; 1 = désactivé")
+    parser.add_argument("--experts", default=0, type=int, help="Étude 65 : experts par bloc, tenus en mémoire centrale et mis à jour sur le processeur (model/creux.py) ; 0 = modèle dense")
+    parser.add_argument("--expert_lr", default=6e-4, type=float, help="Avec --experts : lr de pointe d'AdamW pour les experts (même calendrier)")
+    parser.add_argument("--expert_threads", default=4, type=int, help="Avec --experts : fils du processeur pour leur mise à jour")
+    parser.add_argument("--recompute", default=0, type=int, help="Nombre de blocs (les premiers) dont les activations sont recalculées au retour")
+    parser.add_argument("--loss_chunk", default=0, type=int, help="Loss par tranches de N positions, logits jamais entiers en mémoire ; 0 = d'un bloc")
     parser.add_argument("--patch_ratio", default=0.667, type=float, help="Avec --patch_size : part du budget --max_tokens lue par paquets, au début ; le reste est lu token par token")
     parser.add_argument("--val_docs", default=2000, type=int, help="Nb de documents (fin du fichier) réservés à la validation ; 0 = pas de validation")
     parser.add_argument("--eval_interval", default=500, type=int, help="Intervalle (steps) d'évaluation de la val_loss")
@@ -436,6 +446,21 @@ if __name__ == "__main__":
     
     # ========== 5. 定义模型、数据、优化器 ==========
     model, tokenizer = init_model(lm_config, args.from_weight, tokenizer_path=args.tokenizer_path, save_dir=args.from_dir, device=args.device)
+    model.model.recompute, model.loss_chunk = args.recompute, args.loss_chunk
+    assert not args.loss_chunk or not (args.count_cache or args.teacher or args.teacher_cache or args.ngram_surprise or args.objective != 'ar'), "--loss_chunk : ces chemins lisent res.logits"
+    creux = None
+    if args.experts:  # étude 65 : le creux, experts en mémoire centrale
+        assert args.accumulation_steps == 1 and not (args.save_resume or args.from_resume or dist.is_initialized()), "--experts : un micro-lot par mise à jour, sans reprise, une seule carte"
+        # des processus de chargement, créés par fork après les experts, garderaient une copie de leur état à chaque
+        # écriture du processus principal (16 Go pour 1,8 Md de paramètres : le 9 décembre, la mémoire s'est épuisée)
+        assert args.num_workers == 0, "--experts : --num_workers 0"
+        # un seul retour par bloc et par mise à jour (les gradients des experts sont copiés, pas cumulés), en bf16 (pas
+        # de mise à l'échelle) ; les sauvegardes intermédiaires n'emporteraient pas les experts
+        assert args.dtype == 'bfloat16' and args.objective == 'ar' and args.patch_size == 1 and not args.loop_layers, "--experts : bf16, objectif ar, sans paquets ni boucle"
+        assert not (args.save_best or args.snapshot_interval or args.lr_schedule == 'wsd'), "--experts : pas de sauvegarde intermédiaire (_best, _pas, _tronc)"
+        from model.creux import Creux
+        creux = Creux(model, args.experts, weight_decay=args.weight_decay, threads=args.expert_threads)
+        Logger(f'Creux : {args.experts} experts par bloc, {creux.numel() / 1e6:.0f}M paramètres en mémoire centrale')
     ngram_table = None
     if args.ngram_table_rows:  # grande table hors du modèle (model/ngram.py:NgramTable), lue et mise à jour par la boucle
         assert args.ngram_orders, "--ngram_table_rows demande --ngram_orders"
@@ -608,7 +633,12 @@ if __name__ == "__main__":
         for m in ternary_layers: m.lam.fill_(0.0)
     # ========== 7. 编译和分布式包装 ==========
     if args.use_compile == 1:
-        model = torch.compile(model)
+        if creux:  # bloc par bloc : la couche d'experts (copies, flux) reste hors des graphes compilés
+            for block in model.model.layers:
+                block.self_attn.compile()
+                block.mlp.compile()
+        else:
+            model = torch.compile(model)
         Logger('torch.compile enabled')
     if dist.is_initialized():
         model = DistributedDataParallel(model, device_ids=[local_rank] if torch.cuda.is_available() else None)
@@ -635,6 +665,9 @@ if __name__ == "__main__":
         else:
             done = train_epoch(epoch, loader, len(loader), 0, wandb)
         if done: break
+    if creux:  # dernier pas des experts appliqué, puis leurs poids (float32) à côté de ceux du cœur
+        creux.flush()
+        creux.save(f'{args.save_dir}/{args.save_weight}_{lm_config.hidden_size}_experts.pt')
     if stopped_early[0]:  # pas d'évaluation finale : le run n'est pas terminé
         track(mlflow, 'end_run')
         sys.exit(0)
@@ -659,9 +692,11 @@ if __name__ == "__main__":
         # fiche de fin de run, à côté des poids : lisible sans relire le journal (tableau « Modèles » des études) ;
         # « heures » ne compte que ce processus : un run repris (--from_resume) n'y met que sa dernière session
         with open(f'{args.save_dir}/{args.save_weight}_fiche.json', 'w') as f:
-            json.dump({'run': args.run_name, 'depart': args.from_weight, 'corpus': args.data_path, 'params_M': round(sum(p.numel() for p in model.parameters()) / 1e6, 1),
+            json.dump({'run': args.run_name, 'depart': args.from_weight, 'corpus': args.data_path, 'params_M': round(sum(p.numel() for p in model.parameters()) / 1e6, 1), 'experts_M': round(creux.numel() / 1e6, 1) if creux else 0,
                        'tokens': tokens_seen(stop_step), 'heures': round((time.time() - run_start) / 3600, 2), **metrics}, f, indent=1, ensure_ascii=False, default=float)
-    if torch.cuda.is_available(): track(mlflow, 'log_metric', 'final_gpu_mem_go', torch.cuda.max_memory_allocated() / 2**30)
+    if torch.cuda.is_available():
+        Logger(f'mémoire max de la carte : {torch.cuda.max_memory_allocated() / 2**30:.2f} Gio')
+        track(mlflow, 'log_metric', 'final_gpu_mem_go', torch.cuda.max_memory_allocated() / 2**30)
     track(mlflow, 'end_run')
     
     # ========== 9. 清理分布进程 ==========
